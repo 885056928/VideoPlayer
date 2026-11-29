@@ -4,6 +4,7 @@
 *.suo
 
 # .NET 构建与测试输出
+/.dotnet/
 [Bb]in/
 [Oo]bj/
 TestResults/

@@ -33,6 +33,8 @@
 
 播放引擎及原生库由 `LibVLCSharp.WPF` 和 `VideoLAN.LibVLC.Windows` NuGet 包提供。开发时需要还原 NuGet 依赖，无须另行安装 VLC 桌面客户端。
 
+遇到 `NETSDK1141` 时，可以安装上表要求的 SDK，或将对应的 Windows x64 SDK ZIP 解压到项目根目录的 `.dotnet` 文件夹，使 `.dotnet/dotnet.exe` 和 `.dotnet/sdk` 位于同一层。使用 .NET 10 或更新版本的宿主时，项目会先检查系统 SDK，然后检查此目录。在项目根目录运行 `dotnet --version` 确认可用版本，之后重新加载 Visual Studio 解决方案并生成。[微软 .NET 10 SDK 下载](https://dotnet.microsoft.com/en-us/download/dotnet/10.0#sdk-10.0.401)
+
 ## 快速开始
 
 在 Windows 的 PowerShell 中执行：
