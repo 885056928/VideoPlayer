@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Serilog;
 using VideoPlayer.Enums;
@@ -20,15 +22,25 @@ public partial class MainWindow : Window
     private const int ResizeFrameWidthMetric = 32;
     private const int ResizeFrameHeightMetric = 33;
     private const int PaddedBorderMetric = 92;
+    private const int PlaylistWidth = 320;
+    private static readonly TimeSpan PlaylistIdleTimeout = TimeSpan.FromSeconds(3);
     private readonly MainViewModel _viewModel;
     private readonly FullscreenController _fullscreenController;
     private readonly FrameworkElement _videoOverlayRoot;
+    private readonly PlaylistView _playlistView;
+    private readonly DispatcherTimer _playlistIdleTimer;
     private Window? _videoOverlayWindow;
     private bool _shutdownStarted;
     private bool _allowClose;
     private bool _viewDisposed;
-    private bool _isPlaylistVisible = true;
-    private bool _playlistVisibleBeforeFullscreen = true;
+    private PlaylistDisplay _playlistDisplay;
+
+    private enum PlaylistDisplay
+    {
+        Hidden,
+        Floating,
+        Docked
+    }
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -44,7 +56,23 @@ public partial class MainWindow : Window
         PreviewDragOver += MainWindow_PreviewDragOver;
         PreviewDrop += MainWindow_PreviewDrop;
         _viewModel.Playlist.PlayRequested += Playlist_PlayRequested;
-        ApplyPlaylistVisibility(_viewModel.Settings.Current.UI.ShowPlaylist);
+        _playlistView = new PlaylistView
+        {
+            DataContext = viewModel.Playlist,
+            RecycleFilesAsync = viewModel.RecyclePlaylistItemsAsync
+        };
+        _playlistIdleTimer = new DispatcherTimer { Interval = PlaylistIdleTimeout };
+        _playlistIdleTimer.Tick += PlaylistIdleTimer_Tick;
+        PlayerView.PlaylistEdgeButton.Click += TogglePlaylist_Click;
+        PlayerView.PlaylistEdgeButton.PreviewMouseMove += Playlist_OnInput;
+        _playlistView.PinPlaylistButton.Click += PinPlaylist_Click;
+        _playlistView.PreviewMouseMove += Playlist_OnInput;
+        _playlistView.PreviewMouseDown += Playlist_OnInput;
+        _playlistView.PreviewMouseWheel += Playlist_OnInput;
+        _playlistView.PreviewKeyDown += Playlist_OnInput;
+        ApplyPlaylistDisplay(viewModel.Settings.Current.UI.ShowPlaylist
+            ? PlaylistDisplay.Docked
+            : PlaylistDisplay.Hidden);
         ApplyTheme(_viewModel.Settings.Current.UI.Theme);
         UpdateWindowChromeLayout();
     }
@@ -132,6 +160,8 @@ public partial class MainWindow : Window
         _videoOverlayRoot.Loaded -= VideoOverlay_Loaded;
         _videoOverlayRoot.Unloaded -= VideoOverlay_Unloaded;
         DetachVideoOverlayEvents();
+        _playlistIdleTimer.Stop();
+        _playlistIdleTimer.Tick -= PlaylistIdleTimer_Tick;
         PreviewDragOver -= MainWindow_PreviewDragOver;
         PreviewDrop -= MainWindow_PreviewDrop;
         _viewModel.Playlist.PlayRequested -= Playlist_PlayRequested;
@@ -177,6 +207,13 @@ public partial class MainWindow : Window
         // 输入框继续独占文本编辑按键，但全屏退出不能被输入焦点阻挡。
         if (Keyboard.FocusedElement is TextBoxBase
             && action is not (ShortcutAction.ToggleFullscreen or ShortcutAction.ExitFullscreen))
+        {
+            return;
+        }
+
+        // 列表获得焦点时保留方向键、Shift 范围选择及空格键的 WPF 行为。
+        if ((_playlistView.IsKeyboardFocusWithin || PlayerView.PlaylistEdgeButton.IsKeyboardFocused)
+            && key is (Key.Up or Key.Down or Key.Left or Key.Right or Key.Space))
         {
             return;
         }
@@ -312,6 +349,14 @@ public partial class MainWindow : Window
     {
         await TogglePlaylistAsync();
     }
+
+    private async void PinPlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        var pinned = _playlistDisplay != PlaylistDisplay.Docked;
+        ApplyPlaylistDisplay(pinned ? PlaylistDisplay.Docked : PlaylistDisplay.Floating);
+        await SavePlaylistPinAsync(pinned);
+    }
+
     private async Task OpenFileAsync()
     {
         var dialog = new OpenFileDialog
@@ -340,54 +385,105 @@ public partial class MainWindow : Window
 
     private async Task TogglePlaylistAsync()
     {
-        var visible = !_isPlaylistVisible;
-        ApplyPlaylistVisibility(visible);
-        _viewModel.Settings.Current.UI.ShowPlaylist = visible;
-        await _viewModel.Settings.SaveAsync();
+        var wasPinned = _playlistDisplay == PlaylistDisplay.Docked;
+        ApplyPlaylistDisplay(_playlistDisplay == PlaylistDisplay.Hidden
+            ? PlaylistDisplay.Floating
+            : PlaylistDisplay.Hidden);
+        if (wasPinned)
+        {
+            await SavePlaylistPinAsync(false);
+        }
     }
 
-    private void ApplyPlaylistVisibility(bool visible)
+    private async Task SavePlaylistPinAsync(bool pinned)
     {
-        _isPlaylistVisible = visible;
-        PlaylistView.Visibility = visible
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        PlaylistColumn.Width = visible
-            ? new GridLength(320)
-            : new GridLength(0);
-        UpdatePlaylistToggleVisual(visible);
+        _viewModel.Settings.Current.UI.ShowPlaylist = pinned;
+        try
+        {
+            var result = await _viewModel.Settings.SaveAsync();
+            if (!result.IsSuccess)
+            {
+                _viewModel.Playlist.LastError = result.UserMessage;
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Warning(exception, "Failed to save playlist pin preference.");
+            _viewModel.Playlist.LastError = "无法保存播放列表的固定状态。";
+        }
+    }
+
+    private void ApplyPlaylistDisplay(PlaylistDisplay display)
+    {
+        _playlistDisplay = display;
+        var overlay = PlayerView.PlaylistOverlayHost;
+        var floating = display == PlaylistDisplay.Floating;
+        var docked = display == PlaylistDisplay.Docked;
+
+        // 在两个容器间移动同一个列表，固定或取消固定时保留已选项目。
+        if (!floating)
+        {
+            overlay.Child = null;
+        }
+
+        if (!docked)
+        {
+            PlaylistDock.Child = null;
+        }
+
+        overlay.Width = PlaylistWidth;
+        overlay.Visibility = floating ? Visibility.Visible : Visibility.Collapsed;
+        PlaylistColumn.Width = new GridLength(docked ? PlaylistWidth : 0);
+        if (floating)
+        {
+            overlay.Child = _playlistView;
+        }
+        else if (docked)
+        {
+            PlaylistDock.Child = _playlistView;
+        }
+
+        var open = display != PlaylistDisplay.Hidden;
+        var edge = PlayerView.PlaylistEdgeButton;
+        edge.Content = open ? "\uE76C" : "\uE76B";
+        edge.ToolTip = open ? "隐藏播放列表" : "显示播放列表";
+        AutomationProperties.SetName(edge, (string)edge.ToolTip);
+        _playlistView.PinPlaylistButton.IsChecked = docked;
+        _playlistView.PinPlaylistButton.ToolTip = docked ? "取消固定播放列表" : "固定播放列表";
+        AutomationProperties.SetName(_playlistView.PinPlaylistButton, (string)_playlistView.PinPlaylistButton.ToolTip);
+        RestartPlaylistIdleTimer();
+    }
+
+    private void Playlist_OnInput(object sender, InputEventArgs e) => RestartPlaylistIdleTimer();
+
+    private void RestartPlaylistIdleTimer()
+    {
+        _playlistIdleTimer.Stop();
+        if (_playlistDisplay == PlaylistDisplay.Floating)
+        {
+            _playlistIdleTimer.Start();
+        }
+    }
+
+    private void PlaylistIdleTimer_Tick(object? sender, EventArgs e)
+    {
+        // 确认删除或拖动滚动条时保持展开，避免中途撤掉操作控件。
+        if (_playlistView.IsEditing || _playlistView.IsMouseCaptureWithin)
+        {
+            RestartPlaylistIdleTimer();
+            return;
+        }
+
+        ApplyPlaylistDisplay(PlaylistDisplay.Hidden);
     }
 
     private void OnFullscreenChanged(bool isFullscreen)
     {
         PlayerView.SetFullscreenMode(isFullscreen);
         AppHeader.Visibility = isFullscreen ? Visibility.Collapsed : Visibility.Visible;
-
-        if (isFullscreen)
-        {
-            _playlistVisibleBeforeFullscreen = _isPlaylistVisible;
-            SetPlaylistDisplay(false);
-            return;
-        }
-
-        SetPlaylistDisplay(_playlistVisibleBeforeFullscreen);
-    }
-
-    private void SetPlaylistDisplay(bool visible)
-    {
-        PlaylistView.Visibility = visible
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        PlaylistColumn.Width = visible
-            ? new GridLength(320)
-            : new GridLength(0);
-        UpdatePlaylistToggleVisual(visible);
-    }
-
-    private void UpdatePlaylistToggleVisual(bool visible)
-    {
-        TogglePlaylistButton.Content = visible ? "\uE76C" : "\uE76B";
-        TogglePlaylistButton.ToolTip = visible ? "隐藏播放列表" : "显示播放列表";
+        ApplyPlaylistDisplay(!isFullscreen && _viewModel.Settings.Current.UI.ShowPlaylist
+            ? PlaylistDisplay.Docked
+            : PlaylistDisplay.Hidden);
     }
 
     private static void ApplyTheme(string theme)
@@ -411,6 +507,11 @@ public partial class MainWindow : Window
 
     private void MainWindow_PreviewDragOver(object sender, DragEventArgs e)
     {
+        if (_playlistDisplay == PlaylistDisplay.Floating && e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            RestartPlaylistIdleTimer();
+        }
+
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop)
             ? DragDropEffects.Copy
             : DragDropEffects.None;

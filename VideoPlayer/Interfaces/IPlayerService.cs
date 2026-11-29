@@ -26,6 +26,8 @@ public interface IPlayerService : IAsyncDisposable
     Task<ServiceResult> PlayAsync(CancellationToken cancellationToken = default);
     Task<ServiceResult> PauseAsync(CancellationToken cancellationToken = default);
     Task<ServiceResult> StopAsync(CancellationToken cancellationToken = default);
+
+    Task<ServiceResult> ReleasePreviewMediaAsync(string filePath) => Task.FromResult(ServiceResult.Success());
     Task<ServiceResult<string>> CapturePreviewFrameAsync(
         string mediaPath,
         TimeSpan position,

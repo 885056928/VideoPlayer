@@ -104,6 +104,58 @@ public sealed class PlaylistViewModelTests
     }
 
     [Fact]
+    public async Task RemoveItemsAsync_RemovesOnlySelectedEntriesAndKeepsTheirFiles()
+    {
+        using var folder = new TemporaryPlaylistFolder();
+        var viewModel = new PlaylistViewModel(new PlaylistService(new FileService()), new ImmediateUiDispatcher());
+        await viewModel.AddPathsAsync(folder.Paths);
+
+        await viewModel.RemoveItemsAsync([viewModel.Items[0], viewModel.Items[2]]);
+
+        Assert.Equal(folder.Paths[1], Assert.Single(viewModel.Items).FilePath);
+        Assert.All(folder.Paths, path => Assert.True(File.Exists(path)));
+    }
+
+    [Fact]
+    public async Task RemoveItemsAsync_WithRecycleFailure_KeepsFailedEntryAndContinues()
+    {
+        using var folder = new TemporaryPlaylistFolder();
+        var viewModel = new PlaylistViewModel(new PlaylistService(new FileService()), new ImmediateUiDispatcher());
+        await viewModel.AddPathsAsync(folder.Paths);
+        var attemptedPaths = new List<string>();
+
+        await viewModel.RemoveItemsAsync(viewModel.Items.ToArray(), path =>
+        {
+            attemptedPaths.Add(path);
+            return Task.FromResult(path == folder.Paths[1]
+                ? ServiceResult.Failure(ErrorCode.NoPermission, "无法回收。", path)
+                : ServiceResult.Success());
+        });
+
+        Assert.Equal(folder.Paths, attemptedPaths);
+        Assert.Equal(folder.Paths[1], Assert.Single(viewModel.Items).FilePath);
+        Assert.Contains(Path.GetFileName(folder.Paths[1]), viewModel.LastError);
+    }
+
+    private sealed class TemporaryPlaylistFolder : IDisposable
+    {
+        private readonly string _root = Directory.CreateTempSubdirectory("playlist-test-").FullName;
+
+        public TemporaryPlaylistFolder()
+        {
+            Paths = Enumerable.Range(1, 3).Select(index => Path.Combine(_root, $"{index}.mp4")).ToArray();
+            foreach (var path in Paths)
+            {
+                File.WriteAllText(path, string.Empty);
+            }
+        }
+
+        public string[] Paths { get; }
+
+        public void Dispose() => Directory.Delete(_root, true);
+    }
+
+    [Fact]
     public async Task ClearCommand_ClearsObservableItems()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

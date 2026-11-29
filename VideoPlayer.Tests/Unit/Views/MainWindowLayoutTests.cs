@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Interop;
 using System.Windows.Input;
@@ -13,6 +14,7 @@ using VideoPlayer.Interfaces;
 using VideoPlayer.Models;
 using VideoPlayer.Tests.Fakes;
 using VideoPlayer.ViewModels;
+using VideoPlayer.Views;
 using Xunit;
 
 namespace VideoPlayer.Tests.Unit.Views;
@@ -24,7 +26,7 @@ public sealed class MainWindowLayoutTests
     private const int CaptionHitArea = 2;
     private const int DefaultToNearestMonitor = 2;
     [StaFact]
-    public void HeaderActions_KeepFolderAndPlaylistButRemoveDuplicateOpenFile()
+    public void HeaderActions_KeepFolderAndRemoveDuplicateOpenFileAndPlaylistToggle()
     {
         var player = new PlayerViewModelFixture(1);
         var viewModel = new MainViewModel(
@@ -37,7 +39,9 @@ public sealed class MainWindowLayoutTests
         {
             Assert.Null(window.FindName("HeaderOpenFileButton"));
             Assert.NotNull(window.FindName("HeaderOpenFolderButton"));
-            Assert.NotNull(window.FindName("TogglePlaylistButton"));
+            Assert.Null(window.FindName("TogglePlaylistButton"));
+            var playerView = Assert.IsType<PlayerView>(window.FindName("PlayerView"));
+            Assert.IsType<Button>(playerView.FindName("PlaylistEdgeButton"));
         }
         finally
         {
@@ -75,7 +79,7 @@ public sealed class MainWindowLayoutTests
         }
     }
     [WpfFact]
-    public async Task Header_UsesCustomChromeAndKeepsWindowActionsAfterPlaylist()
+    public async Task Header_UsesCustomChromeAndKeepsWindowActionsAfterFullscreen()
     {
         var player = new PlayerViewModelFixture(3);
         await using var playerViewModel = player.ViewModel;
@@ -92,10 +96,10 @@ public sealed class MainWindowLayoutTests
             var layout = Assert.IsType<Grid>(window.FindName("RootLayout"));
             Assert.True(layout.RowDefinitions[0].Height.IsAuto);
             Assert.Equal(header.Height, chrome.CaptionHeight + chrome.ResizeBorderThickness.Top);
-            var playlistButton = Assert.IsType<Button>(window.FindName("TogglePlaylistButton"));
-            var actions = Assert.IsType<StackPanel>(playlistButton.Parent);
+            var fullscreenButton = Assert.IsType<Button>(window.FindName("HeaderFullscreenButton"));
+            var actions = Assert.IsType<StackPanel>(fullscreenButton.Parent);
             Assert.Equal(
-                new[] { "HeaderOpenFolderButton", "HeaderFullscreenButton", "TogglePlaylistButton", "MinimizeWindowButton", "MaximizeWindowButton", "CloseWindowButton" },
+                new[] { "HeaderOpenFolderButton", "HeaderFullscreenButton", "MinimizeWindowButton", "MaximizeWindowButton", "CloseWindowButton" },
                 actions.Children.OfType<Button>().Select(button => button.Name));
 
             // 自绘标题区内的按钮必须接收客户端点击，不能被系统当作拖动标题栏。
@@ -105,6 +109,65 @@ public sealed class MainWindowLayoutTests
                 Assert.False(string.IsNullOrWhiteSpace(button.ToolTip?.ToString()));
                 Assert.False(string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(button)));
             }
+        }
+        finally
+        {
+            CloseWindow(window);
+        }
+    }
+
+    [WpfFact]
+    public async Task PlaylistEdge_FloatsUntilIdleAndPinResizesVideo()
+    {
+        var fixture = new PlayerViewModelFixture(4);
+        await using var viewModel = fixture.ViewModel;
+        var window = CreateWindow(fixture);
+        try
+        {
+            ShowInvisibleWindow(window);
+            window.UpdateLayout();
+            var player = Assert.IsType<PlayerView>(window.FindName("PlayerView"));
+            var edge = Assert.IsType<Button>(player.FindName("PlaylistEdgeButton"));
+            var overlay = Assert.IsType<Border>(player.FindName("PlaylistOverlayHost"));
+            var dock = Assert.IsType<Border>(window.FindName("PlaylistDock"));
+            var fullVideoWidth = player.ActualWidth;
+            Assert.True(fullVideoWidth > 320);
+
+            edge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            var playlist = Assert.IsType<PlaylistView>(overlay.Child);
+            Assert.Equal(fullVideoWidth, player.ActualWidth);
+            Assert.Null(dock.Child);
+            Assert.False(fixture.Settings.Current.UI.ShowPlaylist);
+
+            var pin = Assert.IsType<ToggleButton>(playlist.FindName("PinPlaylistButton"));
+            pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            Assert.Same(playlist, dock.Child);
+            Assert.Null(overlay.Child);
+            Assert.True(pin.IsChecked);
+            Assert.Equal(fullVideoWidth - 320, player.ActualWidth, 1);
+            Assert.True(fixture.Settings.Current.UI.ShowPlaylist);
+
+            pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            Assert.Same(playlist, overlay.Child);
+            Assert.Null(dock.Child);
+            Assert.False(pin.IsChecked);
+            Assert.Equal(fullVideoWidth, player.ActualWidth, 1);
+            Assert.False(fixture.Settings.Current.UI.ShowPlaylist);
+
+            var hidden = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            overlay.IsVisibleChanged += (_, args) =>
+            {
+                if (args.NewValue is false)
+                {
+                    hidden.TrySetResult();
+                }
+            };
+            await hidden.Task.WaitAsync(TimeSpan.FromSeconds(7));
+            Assert.Null(overlay.Child);
+            Assert.Equal(Visibility.Visible, edge.Visibility);
         }
         finally
         {
@@ -278,18 +341,18 @@ public sealed class MainWindowLayoutTests
             ShowInvisibleWindow(window);
             var button = Assert.IsType<Button>(window.FindName("HeaderFullscreenButton"));
             var chrome = WindowChrome.GetWindowChrome(window);
-            var playlist = Assert.IsAssignableFrom<FrameworkElement>(window.FindName("PlaylistView"));
+            var dock = Assert.IsType<Border>(window.FindName("PlaylistDock"));
             var column = Assert.IsType<ColumnDefinition>(window.FindName("PlaylistColumn"));
             var source = Assert.IsType<HwndSource>(PresentationSource.FromVisual(window));
 
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Null(WindowChrome.GetWindowChrome(window));
-            Assert.Equal(Visibility.Collapsed, playlist.Visibility);
+            Assert.Null(dock.Child);
             Assert.Equal(0, column.Width.Value);
 
             Assert.True(PressKey(window, source, exitKey).Handled);
             Assert.Same(chrome, WindowChrome.GetWindowChrome(window));
-            Assert.Equal(showPlaylist ? Visibility.Visible : Visibility.Collapsed, playlist.Visibility);
+            Assert.Equal(showPlaylist, dock.Child is PlaylistView);
             Assert.Equal(showPlaylist ? 320 : 0, column.Width.Value);
             Assert.Equal(showPlaylist, player.Settings.Current.UI.ShowPlaylist);
             var view = Assert.IsType<VideoPlayer.Views.PlayerView>(window.FindName("PlayerView"));
@@ -506,7 +569,7 @@ public sealed class MainWindowLayoutTests
         // 验证完整顶栏的下缘仍是标题区，而所有标题按钮均由 WPF 接收点击。
         var titlePoint = layout.PointToScreen(new Point(200, header.Height - 2));
         Assert.Equal(new IntPtr(CaptionHitArea), HitTestWindow(handle, titlePoint));
-        foreach (var name in new[] { "HeaderOpenFolderButton", "HeaderFullscreenButton", "TogglePlaylistButton", "MinimizeWindowButton", "MaximizeWindowButton", "CloseWindowButton" })
+        foreach (var name in new[] { "HeaderOpenFolderButton", "HeaderFullscreenButton", "MinimizeWindowButton", "MaximizeWindowButton", "CloseWindowButton" })
         {
             var button = Assert.IsType<Button>(window.FindName(name));
             var center = button.PointToScreen(new Point(button.ActualWidth / 2, button.ActualHeight / 2));

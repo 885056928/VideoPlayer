@@ -131,13 +131,6 @@
                         Style="{StaticResource HeaderIconButtonStyle}"
                         ToolTip="全屏（F11 / Esc 退出）" />
                     <Button
-                        x:Name="TogglePlaylistButton"
-                        AutomationProperties.Name="显示或隐藏播放列表"
-                        Click="TogglePlaylist_Click"
-                        Content="&#xE76C;"
-                        Style="{StaticResource HeaderIconButtonStyle}"
-                        ToolTip="隐藏播放列表" />
-                    <Button
                         x:Name="MinimizeWindowButton"
                         AutomationProperties.Name="最小化"
                         Click="MinimizeWindow_Click"
@@ -176,14 +169,11 @@
         <Grid x:Name="ContentLayout" Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="PlaylistColumn" Width="320" />
+                <ColumnDefinition x:Name="PlaylistColumn" Width="0" />
             </Grid.ColumnDefinitions>
 
             <views:PlayerView x:Name="PlayerView" DataContext="{Binding Player}" />
-            <views:PlaylistView
-                x:Name="PlaylistView"
-                Grid.Column="1"
-                DataContext="{Binding Playlist}" />
+            <Border x:Name="PlaylistDock" Grid.Column="1" />
         </Grid>
     </Grid>
 </Window>

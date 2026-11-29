@@ -575,6 +575,42 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         _framePreviewCts?.Cancel();
     }
 
+    internal Task<ServiceResult> RecycleMediaAsync(string filePath, Func<string, ServiceResult> recycle)
+        => RunOnUiAsync(async () =>
+        {
+            // 等待打开流程完成后判断是否需要释放当前文件，避免删除正在切换的视频。
+            await _orchestrationGate.WaitAsync();
+            try
+            {
+                var snapshot = _playerService.Snapshot;
+                if (string.Equals(snapshot.MediaPath, filePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 回收当前视频会停止当前会话。已等待中的自动续播必须失效，
+                    // 但若用户已请求打开其他视频，应保留那个请求的导航版本。
+                    if (_requestCts is null)
+                    {
+                        Interlocked.Increment(ref _navigationVersion);
+                    }
+
+                    Interlocked.Exchange(ref _handledEndSessionId, snapshot.MediaSessionId);
+                    await FlushHistoryAsync();
+                    var stopped = await _playerService.StopAsync();
+                    if (!stopped.IsSuccess)
+                    {
+                        return stopped;
+                    }
+                }
+
+                CancelFramePreview();
+                var previewReleased = await _playerService.ReleasePreviewMediaAsync(filePath);
+                return previewReleased.IsSuccess ? recycle(filePath) : previewReleased;
+            }
+            finally
+            {
+                _orchestrationGate.Release();
+            }
+        }, CancellationToken.None);
+
     internal Task<ServiceResult> RestoreSavedMediaAsync(string filePath, TimeSpan position)
         => RunOnUiAsync(() => QueueOpenRequestAsync(
             filePath, position, flushHistory: false, CancellationToken.None, startPaused: true), CancellationToken.None);

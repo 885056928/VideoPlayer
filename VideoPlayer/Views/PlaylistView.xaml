@@ -6,7 +6,7 @@
              PreviewKeyDown="OnPreviewKeyDown"
              DragOver="OnDragOver">
     <UserControl.Resources>
-        <Style x:Key="PlaylistIconButtonStyle" TargetType="{x:Type Button}">
+        <Style x:Key="PlaylistIconButtonStyle" TargetType="{x:Type ButtonBase}">
             <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="32" />
             <Setter Property="Padding" Value="0" />
@@ -31,6 +31,15 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="PlaylistPinButtonStyle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource PlaylistIconButtonStyle}">
+            <Setter Property="Content" Value="&#xE718;" />
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Content" Value="&#xE77A;" />
+                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
     <Grid Background="{DynamicResource BackgroundBrush}">
@@ -47,6 +56,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="&#xEA37;"
@@ -66,6 +76,12 @@
                            Text="{Binding Items.Count, StringFormat=({0})}"
                            Foreground="{DynamicResource SecondaryTextBrush}"
                            VerticalAlignment="Center" />
+                <ToggleButton x:Name="PinPlaylistButton"
+                              Grid.Column="3"
+                              Margin="8,0,0,0"
+                              Style="{StaticResource PlaylistPinButtonStyle}"
+                              ToolTip="固定播放列表"
+                              AutomationProperties.Name="固定播放列表" />
             </Grid>
         </Border>
 
@@ -73,6 +89,8 @@
             <ListBox x:Name="PlaylistListBox"
                      ItemsSource="{Binding Items}"
                      SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                     SelectionMode="Extended"
+                     SelectionChanged="OnSelectionChanged"
                      MouseDoubleClick="OnPlaylistDoubleClick"
                      Background="Transparent"
                      Foreground="{DynamicResource PrimaryTextBrush}"
@@ -210,11 +228,18 @@
                         Margin="6,0">
                 <Button x:Name="DeletePlaylistItemButton"
                         Style="{StaticResource PlaylistIconButtonStyle}"
+                        Content="&#xE738;"
+                        Click="OnRemoveSelected"
+                        IsEnabled="False"
+                        ToolTip="从播放列表移除选中项（Delete）"
+                        AutomationProperties.Name="从播放列表移除选中项" />
+                <Button x:Name="RecyclePlaylistFilesButton"
+                        Style="{StaticResource PlaylistIconButtonStyle}"
                         Content="&#xE74D;"
-                        Command="{Binding RemoveCommand}"
-                        CommandParameter="{Binding SelectedItem}"
-                        ToolTip="从播放列表删除"
-                        AutomationProperties.Name="从播放列表删除" />
+                        Click="OnRecycleSelected"
+                        IsEnabled="False"
+                        ToolTip="删除选中的本地文件"
+                        AutomationProperties.Name="删除选中的本地文件" />
                 <Button x:Name="ClearPlaylistButton"
                         Style="{StaticResource PlaylistIconButtonStyle}"
                         Content="&#xE894;"

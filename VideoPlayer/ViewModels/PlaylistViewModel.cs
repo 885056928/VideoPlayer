@@ -10,6 +10,17 @@ namespace VideoPlayer.ViewModels;
 
 public sealed partial class PlaylistViewModel : ObservableObject
 {
+    public PlaylistViewModel(IPlaylistService playlistService, IUiDispatcher uiDispatcher)
+    {
+        ArgumentNullException.ThrowIfNull(playlistService);
+        ArgumentNullException.ThrowIfNull(uiDispatcher);
+
+        _playlistService = playlistService;
+        _uiDispatcher = uiDispatcher;
+        _playlistService.PlaylistChanged += OnPlaylistChanged;
+        _playlistService.CurrentChanged += OnPlaylistChanged;
+    }
+
     #region 属性
     private const int BulkReplaceThreshold = 128;
     private readonly IPlaylistService _playlistService;
@@ -29,16 +40,8 @@ public sealed partial class PlaylistViewModel : ObservableObject
 
     #region 命令
     [RelayCommand]
-    public async Task RemoveAsync(PlaylistItem? item)
-    {
-        if (item is null)
-        {
-            return;
-        }
-
-        var result = await _playlistService.RemoveAsync(item.FilePath);
-        LastError = result.IsSuccess ? string.Empty : result.UserMessage;
-    }
+    public Task RemoveAsync(PlaylistItem? item)
+        => item is null ? Task.CompletedTask : RemoveItemsAsync([item]);
 
     [RelayCommand]
     public async Task ClearAsync()
@@ -49,15 +52,31 @@ public sealed partial class PlaylistViewModel : ObservableObject
     #endregion
 
     #region 方法
-    public PlaylistViewModel(IPlaylistService playlistService, IUiDispatcher uiDispatcher)
+    internal async Task RemoveItemsAsync(
+        IReadOnlyList<PlaylistItem> items,
+        Func<string, Task<ServiceResult>>? recycleFile = null)
     {
-        ArgumentNullException.ThrowIfNull(playlistService);
-        ArgumentNullException.ThrowIfNull(uiDispatcher);
+        var failures = new List<string>();
+        foreach (var item in items)
+        {
+            // 回收成功后才移除列表项，部分失败时保留未处理成功的文件。
+            var result = recycleFile is null
+                ? ServiceResult.Success()
+                : await recycleFile(item.FilePath);
+            if (result.IsSuccess)
+            {
+                result = await _playlistService.RemoveAsync(item.FilePath);
+            }
 
-        _playlistService = playlistService;
-        _uiDispatcher = uiDispatcher;
-        _playlistService.PlaylistChanged += OnPlaylistChanged;
-        _playlistService.CurrentChanged += OnPlaylistChanged;
+            if (!result.IsSuccess)
+            {
+                failures.Add($"{item.FileName}：{result.UserMessage}");
+            }
+        }
+
+        LastError = failures.Count == 0
+            ? string.Empty
+            : $"有 {failures.Count} 项未完成。\n{string.Join("\n", failures.Take(5))}";
     }
 
     public async Task<ServiceResult<IReadOnlyList<PlaylistItem>>> AddPathsAsync(

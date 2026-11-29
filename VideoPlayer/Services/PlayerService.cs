@@ -963,6 +963,36 @@ public sealed class PlayerService : IPlayerService
         }
     }
 
+    public async Task<ServiceResult> ReleasePreviewMediaAsync(string filePath)
+    {
+        await _previewGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_previewPlayer is not { } player
+                || !string.Equals(_previewMediaPath, filePath, StringComparison.OrdinalIgnoreCase))
+            {
+                return ServiceResult.Success();
+            }
+
+            // 预览播放器会复用媒体，主播放器停止后它仍可能占用同一个文件。
+            player.Stop();
+            player.Media = null;
+            _previewMedia?.Dispose();
+            _previewMedia = null;
+            _previewMediaPath = null;
+            return ServiceResult.Success();
+        }
+        catch (Exception exception)
+        {
+            _logger.Warning(exception, "Failed to release preview media {Path}.", filePath);
+            return ServiceResult.Failure(ErrorCode.InvalidState, "未能释放视频预览占用的文件。", filePath, exception);
+        }
+        finally
+        {
+            _previewGate.Release();
+        }
+    }
+
     private async Task DisposePreviewPlayerAsync()
     {
         await _previewGate.WaitAsync().ConfigureAwait(false);

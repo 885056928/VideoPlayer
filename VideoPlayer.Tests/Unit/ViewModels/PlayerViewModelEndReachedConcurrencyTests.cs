@@ -11,6 +11,49 @@ namespace VideoPlayer.Tests.Unit.ViewModels;
 public sealed class PlayerViewModelEndReachedConcurrencyTests
 {
     [Fact]
+    public async Task RecycleMediaAsync_StopsCurrentMediaAndInvalidatesPendingEndNavigation()
+    {
+        var fixture = new PlayerViewModelFixture(1);
+        await using var viewModel = fixture.ViewModel;
+        await viewModel.OpenAsync("a.mp4");
+        var marking = NewCompletionSource();
+        var release = NewCompletionSource();
+        fixture.History.MarkCompletedHandler = async (_, _, _, cancellationToken) =>
+        {
+            marking.TrySetResult();
+            await release.Task.WaitAsync(cancellationToken);
+            return ServiceResult.Success();
+        };
+
+        try
+        {
+            var ending = viewModel.HandleEndReachedAsync(new EndReachedEventArgs
+            {
+                MediaSessionId = 1,
+                FilePath = "a.mp4",
+                OccurredAtUtc = DateTimeOffset.UtcNow
+            });
+            await marking.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            var recycled = await viewModel.RecycleMediaAsync("a.mp4", path =>
+            {
+                Assert.Equal("a.mp4", path);
+                Assert.Equal(1, fixture.Player.StopCallCount);
+                return ServiceResult.Success();
+            });
+            release.TrySetResult();
+
+            Assert.True(recycled.IsSuccess);
+            Assert.Equal(ErrorCode.Superseded, (await ending.WaitAsync(TimeSpan.FromSeconds(2))).ErrorCode);
+            Assert.Equal(1, fixture.Player.OpenCount);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Fact]
     public async Task HandleEndReachedAsync_WhenManualOpenPrecedesQueuedNavigation_DoesNotAdvancePlaylist()
     {
         var dispatcher = new HoldingUiDispatcher();

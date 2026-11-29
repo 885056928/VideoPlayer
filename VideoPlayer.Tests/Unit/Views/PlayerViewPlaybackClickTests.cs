@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using VideoPlayer.Enums;
 using VideoPlayer.Tests.Fakes;
 using VideoPlayer.Views;
@@ -14,6 +15,39 @@ public sealed class PlayerViewPlaybackClickTests
 {
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern IntPtr SendMessageW(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [WpfFact]
+    public async Task VideoOverlay_NativeClickOnPlaylistArrow_DoesNotTogglePlayback()
+    {
+        var fixture = new PlayerViewModelFixture(1);
+        await using var viewModel = fixture.ViewModel;
+        viewModel.PlaybackState = PlaybackState.Playing;
+        using var view = new PlayerView { DataContext = viewModel };
+        var window = new Window { Content = view, Width = 420, Height = 320, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            window.Show();
+            var surface = Assert.IsType<Grid>(view.FindName("OverlayRoot"));
+            var edge = Assert.IsType<Button>(view.FindName("PlaylistEdgeButton"));
+            var source = Assert.IsType<HwndSource>(PresentationSource.FromVisual(surface));
+            var root = Assert.IsAssignableFrom<UIElement>(source.RootVisual);
+            var target = Assert.IsAssignableFrom<CompositionTarget>(source.CompositionTarget);
+            Assert.True(edge.ActualWidth > 0);
+            var point = target.TransformToDevice.Transform(
+                edge.TranslatePoint(new Point(edge.ActualWidth / 2, edge.ActualHeight / 2), root));
+
+            var coordinates = (int)point.X | ((int)point.Y << 16);
+            SendMessageW(source.Handle, 0x0201, 1, coordinates);
+            SendMessageW(source.Handle, 0x0202, 0, coordinates);
+
+            Assert.Null(viewModel.TogglePlaybackCommand.ExecutionTask);
+            Assert.Equal(0, fixture.Player.PauseCallCount);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 
     [WpfTheory]
     [InlineData(PlaybackState.Playing, false, false, 0, 1)]

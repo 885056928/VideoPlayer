@@ -104,6 +104,19 @@ public partial class PlayerView : UserControl, IDisposable
         var point = lParam.ToInt32();
         var x = (int)(short)(point & 0xFFFF);
         var y = point >> 16;
+        // 列表与箭头也位于这个原生浮窗，交给 WPF 处理这些控件的鼠标输入。
+        if (_overlaySource?.CompositionTarget is { } target && _overlaySource.RootVisual is UIElement root)
+        {
+            var clientPoint = target.TransformFromDevice.Transform(new Point(x, y));
+            var overlayPoint = root.TranslatePoint(clientPoint, OverlayRoot);
+            if (IsOverPlaylistControl(PlaylistEdgeButton, overlayPoint)
+                || IsOverPlaylistControl(PlaylistOverlayHost, overlayPoint))
+            {
+                _lastOverlayPress = null;
+                return IntPtr.Zero;
+            }
+        }
+
         var previous = _lastOverlayPress;
         _lastOverlayPress = (timestamp, x, y);
         // WPF 浮窗可能用两条按下消息表示双击，按 Windows 的时间和距离限制只切换一次。
@@ -128,6 +141,9 @@ public partial class PlayerView : UserControl, IDisposable
         return IntPtr.Zero;
     }
 
+    private bool IsOverPlaylistControl(FrameworkElement control, Point overlayPoint)
+        => control.IsVisible && new Rect(control.RenderSize).Contains(OverlayRoot.TranslatePoint(overlayPoint, control));
+
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern int GetMessageTime();
 
@@ -140,7 +156,8 @@ public partial class PlayerView : UserControl, IDisposable
     private async void OverlayRoot_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         // 画面只切换正在播放或已暂停的媒体，双击的第二次按下不再切换。
-        if (e.ClickCount != 1
+        if (!ReferenceEquals(e.OriginalSource, OverlayRoot)
+            || e.ClickCount != 1
             || DataContext is not PlayerViewModel viewModel
             || viewModel.PlaybackState is not (PlaybackState.Playing or PlaybackState.Paused)
             || !viewModel.TogglePlaybackCommand.CanExecute(null))

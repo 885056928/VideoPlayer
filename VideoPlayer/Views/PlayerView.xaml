@@ -317,6 +317,23 @@
                     </Border>
                 </Grid>
 
+                <DockPanel HorizontalAlignment="Right" LastChildFill="True">
+                    <Button x:Name="PlaylistEdgeButton"
+                            DockPanel.Dock="Left"
+                            Width="24"
+                            Height="40"
+                            VerticalAlignment="Center"
+                            Padding="0"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="12"
+                            Content="&#xE76B;"
+                            ToolTip="显示播放列表"
+                            AutomationProperties.Name="显示播放列表"
+                            Background="{DynamicResource SurfaceBrush}"
+                            Foreground="{DynamicResource PrimaryTextBrush}"
+                            BorderBrush="{DynamicResource ControlBorderBrush}" />
+                    <Border x:Name="PlaylistOverlayHost" Visibility="Collapsed" />
+                </DockPanel>
             </Grid>
         </vlc:VideoView>
 

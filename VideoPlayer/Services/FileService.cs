@@ -9,7 +9,7 @@ using VideoPlayer.Models;
 
 namespace VideoPlayer.Services;
 
-public sealed class FileService : IFileService
+public sealed partial class FileService : IFileService
 {
     private static readonly HashSet<string> SupportedExtensions =
         new(StringComparer.OrdinalIgnoreCase)

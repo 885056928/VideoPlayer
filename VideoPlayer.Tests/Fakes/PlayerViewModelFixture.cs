@@ -54,6 +54,7 @@ public sealed class FakePlayerService : IPlayerService
     public Func<int, CancellationToken, Task<ServiceResult>>? SetVolumeHandler { get; set; }
     public Func<double, CancellationToken, Task<ServiceResult>>? SetRateHandler { get; set; }
     public int PauseCallCount { get; private set; }
+    public int StopCallCount { get; private set; }
     public Func<TimeSpan, CancellationToken, Task<ServiceResult>>? SeekHandler { get; set; }
     public Func<string, TimeSpan, string, CancellationToken, Task<ServiceResult<string>>>? PreviewHandler { get; set; }
     public ServiceResult<IReadOnlyList<PlayerTrackInfo>> TracksResult { get; set; } =
@@ -167,7 +168,10 @@ public sealed class FakePlayerService : IPlayerService
         return Task.FromResult(ServiceResult.Success());
     }
     public Task<ServiceResult> StopAsync(CancellationToken cancellationToken = default)
-        => Task.FromResult(ServiceResult.Success());
+    {
+        StopCallCount++;
+        return Task.FromResult(ServiceResult.Success());
+    }
     public Task<ServiceResult<string>> CapturePreviewFrameAsync(
         string mediaPath,
         TimeSpan position,

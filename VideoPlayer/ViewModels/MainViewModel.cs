@@ -4,6 +4,7 @@ using VideoPlayer.Enums;
 using VideoPlayer.Helpers;
 using VideoPlayer.Interfaces;
 using VideoPlayer.Models;
+using VideoPlayer.Services;
 
 namespace VideoPlayer.ViewModels;
 
@@ -38,6 +39,9 @@ public sealed partial class MainViewModel : ObservableObject
     #endregion
 
     #region 方法
+    internal Task RecyclePlaylistItemsAsync(IReadOnlyList<PlaylistItem> items)
+        => Playlist.RemoveItemsAsync(items, path => Player.RecycleMediaAsync(path, FileService.RecycleVideo));
+
     internal async Task RestorePlaylistAsync()
     {
         var paths = Settings.Current.PlaylistSession?.Paths?.Where(File.Exists).ToArray();
