@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using VideoPlayer.Enums;
@@ -11,8 +13,14 @@ namespace VideoPlayer.Views;
 
 public partial class PlayerView : UserControl, IDisposable
 {
+    private const int WmLeftButtonDown = 0x0201;
+    private const int WmLeftButtonDoubleClick = 0x0203;
+    private const int DoubleClickWidthMetric = 36;
+    private const int DoubleClickHeightMetric = 37;
     private static readonly TimeSpan ControlBarIdleTimeout = TimeSpan.FromSeconds(2);
     private readonly DispatcherTimer _controlBarTimer;
+    private HwndSource? _overlaySource;
+    private (int Timestamp, int X, int Y)? _lastOverlayPress;
     private bool _isFullscreen;
 
     public PlayerView()
@@ -35,6 +43,8 @@ public partial class PlayerView : UserControl, IDisposable
         // 浮层鼠标事件不会路由到 PlayerView，复用同一唤醒逻辑保持全屏控制栏可用。
         OverlayRoot.PreviewMouseMove += PlayerView_PreviewMouseMove;
         OverlayRoot.PreviewMouseDown += PlayerView_PreviewMouseDown;
+        OverlayRoot.Loaded += OverlayRoot_Loaded;
+        OverlayRoot.Unloaded += OverlayRoot_Unloaded;
         Loaded += PlayerView_Loaded;
         Unloaded += PlayerView_Unloaded;
     }
@@ -58,6 +68,74 @@ public partial class PlayerView : UserControl, IDisposable
     {
         ShowControlBar();
     }
+
+    private void OverlayRoot_Loaded(object sender, RoutedEventArgs e)
+    {
+        DetachOverlaySource();
+        var overlaySource = PresentationSource.FromVisual(OverlayRoot) as HwndSource;
+        if (overlaySource is null || ReferenceEquals(overlaySource, PresentationSource.FromVisual(this)))
+        {
+            return;
+        }
+
+        _overlaySource = overlaySource;
+        _overlaySource.AddHook(OverlayWindowMessage);
+    }
+
+    private void OverlayRoot_Unloaded(object sender, RoutedEventArgs e)
+        => DetachOverlaySource();
+
+    private void DetachOverlaySource()
+    {
+        _overlaySource?.RemoveHook(OverlayWindowMessage);
+        _overlaySource = null;
+        _lastOverlayPress = null;
+    }
+
+    private IntPtr OverlayWindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message is not (WmLeftButtonDown or WmLeftButtonDoubleClick))
+        {
+            return IntPtr.Zero;
+        }
+
+        ShowControlBar();
+        var timestamp = GetMessageTime();
+        var point = lParam.ToInt32();
+        var x = (int)(short)(point & 0xFFFF);
+        var y = point >> 16;
+        var previous = _lastOverlayPress;
+        _lastOverlayPress = (timestamp, x, y);
+        // WPF 浮窗可能用两条按下消息表示双击，按 Windows 的时间和距离限制只切换一次。
+        if (message == WmLeftButtonDoubleClick
+            || (previous is { } press
+                && unchecked((uint)(timestamp - press.Timestamp)) <= GetDoubleClickTime()
+                && Math.Abs(x - press.X) <= GetSystemMetrics(DoubleClickWidthMetric) / 2
+                && Math.Abs(y - press.Y) <= GetSystemMetrics(DoubleClickHeightMetric) / 2))
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        // LibVLC 浮窗收到原生左键消息时，WPF 不一定会将它路由给画面浮层。
+        // 只在此浮窗补齐路由，复用同一个命令入口，已消费的消息不再触发第二次切换。
+        var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, timestamp, MouseButton.Left)
+        {
+            RoutedEvent = MouseLeftButtonDownEvent
+        };
+        OverlayRoot.RaiseEvent(click);
+        handled = click.Handled;
+        return IntPtr.Zero;
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetMessageTime();
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint GetDoubleClickTime();
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetSystemMetrics(int index);
 
     private async void OverlayRoot_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -269,6 +347,9 @@ public partial class PlayerView : UserControl, IDisposable
         PreviewMouseDown -= PlayerView_PreviewMouseDown;
         OverlayRoot.PreviewMouseMove -= PlayerView_PreviewMouseMove;
         OverlayRoot.PreviewMouseDown -= PlayerView_PreviewMouseDown;
+        OverlayRoot.Loaded -= OverlayRoot_Loaded;
+        OverlayRoot.Unloaded -= OverlayRoot_Unloaded;
+        DetachOverlaySource();
         Loaded -= PlayerView_Loaded;
         Unloaded -= PlayerView_Unloaded;
         VideoView.Dispose();
