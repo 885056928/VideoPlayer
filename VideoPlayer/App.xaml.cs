@@ -54,6 +54,7 @@ public partial class App : Application
             await InitializeDatabaseSafelyAsync();
 
             var viewModel = _services.GetRequiredService<MainViewModel>();
+            await viewModel.RestorePlaylistAsync();
             var window = new MainWindow(viewModel);
             MainWindow = window;
             window.Show();
@@ -117,6 +118,11 @@ public partial class App : Application
             return;
         }
 
+        if (MainWindow is not null)
+        {
+            await SavePlaylistSessionSafelyAsync(services).ConfigureAwait(false);
+        }
+
         var disposed = await ServiceProviderShutdown.DisposeAsync(
             services,
             ServiceDisposalTimeout,
@@ -131,6 +137,23 @@ public partial class App : Application
         }
 
         CloseLoggerSafely();
+    }
+
+    private static async Task SavePlaylistSessionSafelyAsync(ServiceProvider services)
+    {
+        using var timeout = new CancellationTokenSource(ServiceDisposalTimeout);
+        try
+        {
+            var result = await services.GetRequiredService<MainViewModel>().SavePlaylistSessionAsync(timeout.Token);
+            if (!result.IsSuccess)
+            {
+                Log.Warning(result.Exception, "Could not save playlist session: {TechnicalMessage}", result.TechnicalMessage);
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Warning(exception, "Could not save playlist session.");
+        }
     }
 
     private static void OnDispatcherUnhandledException(

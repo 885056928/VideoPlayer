@@ -12,6 +12,32 @@ namespace VideoPlayer.Tests.Integration.Database;
 public sealed class DatabaseInitializerTests
 {
     [Fact]
+    public async Task InitializeAsync_WhenCurrentDatabaseHasStaleMigrationLock_StillAllowsHistory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var paths = new AppPaths(root);
+        try
+        {
+            var initializer = new DatabaseInitializer(paths);
+            Assert.True((await initializer.InitializeAsync()).IsSuccess);
+            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = paths.DatabasePath, Pooling = false }.ToString());
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO __EFMigrationsLock (Id, Timestamp) VALUES (1, '2020-01-01 00:00:00')";
+            await command.ExecuteNonQueryAsync();
+
+            Assert.True((await initializer.InitializeAsync()).IsSuccess);
+            command.CommandText = "SELECT COUNT(*) FROM __EFMigrationsLock";
+            Assert.Equal(1L, await command.ExecuteScalarAsync());
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public async Task InitializeAsync_CreatesDatabaseAndMigrates()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

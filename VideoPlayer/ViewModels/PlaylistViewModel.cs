@@ -96,6 +96,15 @@ public sealed partial class PlaylistViewModel : ObservableObject
         }
     }
 
+    internal string[] GetPathSnapshot()
+        => _playlistService.Items.Select(item => item.FilePath).ToArray();
+
+    internal void SelectCurrent()
+    {
+        ApplyPlaylistChanges();
+        SelectedItem = _playlistService.Current;
+    }
+
     private void OnPlaylistChanged(object? sender, EventArgs e)
     {
         _uiDispatcher.Post(ApplyPlaylistChanges);

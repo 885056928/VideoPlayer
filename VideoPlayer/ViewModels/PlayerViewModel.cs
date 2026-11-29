@@ -62,6 +62,10 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
 
     public PlaybackSnapshot Snapshot => _playerService.Snapshot;
 
+    internal string? RestorableMediaPath => PlaybackState is PlaybackState.Playing or PlaybackState.Paused
+        ? _activeMediaPath
+        : null;
+
     public IReadOnlyList<PlayerTrackInfo> Tracks => [.. AudioTracks, .. SubtitleTracks];
 
     public ObservableCollection<PlayerTrackInfo> AudioTracks { get; } = [];
@@ -571,6 +575,10 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         _framePreviewCts?.Cancel();
     }
 
+    internal Task<ServiceResult> RestoreSavedMediaAsync(string filePath, TimeSpan position)
+        => RunOnUiAsync(() => QueueOpenRequestAsync(
+            filePath, position, flushHistory: false, CancellationToken.None, startPaused: true), CancellationToken.None);
+
     internal async Task RestoreLastUnfinishedAsync()
     {
         if (IsDisposed || _settingsService?.Current.Player.RememberPosition != true
@@ -590,12 +598,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         // 查询历史期间若用户手动打开了文件，较晚返回的启动恢复不能覆盖用户选择。
         if (result.Value is { } info && !IsNavigationSuperseded(version) && PlaybackState == PlaybackState.None)
         {
-            await QueueOpenRequestAsync(
-                info.FilePath,
-                PlaybackMath.ClampPosition(info.LastPosition, info.Duration),
-                flushHistory: false,
-                CancellationToken.None,
-                startPaused: true);
+            await RestoreSavedMediaAsync(info.FilePath, PlaybackMath.ClampPosition(info.LastPosition, info.Duration));
         }
     }
 

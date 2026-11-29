@@ -1,4 +1,5 @@
 using System.IO;
+using VideoPlayer.Configuration;
 using VideoPlayer.Enums;
 using VideoPlayer.Interfaces;
 using VideoPlayer.Models;
@@ -33,6 +34,113 @@ public sealed class MainViewModelOpenPathsTests : IAsyncLifetime
     private readonly FakeHistoryService _history;
     private readonly FakeSettingsService _settings;
     private readonly MainViewModel _viewModel;
+
+    [Fact]
+    public async Task PlaylistSession_Reopen_RestoresFolderOrderAndPausedVideo()
+    {
+        var first = CreateFile("01.mp4");
+        var second = CreateFile("02.mp4");
+        var third = CreateFile("10.mp4");
+        await _viewModel.RestorePlaylistAsync();
+        await _viewModel.AddPathsAndPlayFirstAsync([_root]);
+        await _viewModel.Player.OpenAsync(second);
+        var position = TimeSpan.FromMinutes(4);
+        _viewModel.Player.PlaybackState = PlaybackState.Paused;
+        _viewModel.Player.Position = position;
+        Assert.True((await _viewModel.SavePlaylistSessionAsync()).IsSuccess);
+
+        var configPaths = new AppPaths(_root);
+        var stored = new SettingsService(configPaths);
+        stored.Current.PlaylistSession = _settings.Current.PlaylistSession;
+        Assert.True((await stored.SaveAsync()).IsSuccess);
+        var reloadedSettings = new SettingsService(configPaths);
+        Assert.True((await reloadedSettings.LoadAsync()).IsSuccess);
+
+        var reopenedService = new PlaylistService(new FileService());
+        var reopenedEngine = new FakePlayerService(7);
+        await using var reopenedPlayer = new PlayerViewModel(reopenedEngine, reopenedService, reloadedSettings, new FakeDialogService());
+        var reopened = new MainViewModel(reopenedPlayer, new PlaylistViewModel(reopenedService, new ImmediateUiDispatcher()),
+            new VideoInfoViewModel(new MediaInfoService(reopenedEngine)), reloadedSettings);
+        await reopened.RestorePlaylistAsync();
+        await reopened.OpenStartupAsync([]);
+
+        Assert.Equal(new[] { first, second, third }, reopened.Playlist.Items.Select(x => x.FilePath));
+        Assert.Equal(second, reopened.Playlist.SelectedItem?.FilePath);
+        Assert.True(reopenedEngine.LastRequest?.StartPaused);
+        Assert.Equal(position, reopenedEngine.LastRequest?.StartPosition);
+        Assert.Equal(third, reopenedService.GetNext().Value?.FilePath);
+    }
+
+    [Fact]
+    public async Task OpenStartup_WithSavedEmptyPlaylist_DoesNotBringBackClearedHistoryItem()
+    {
+        var file = CreateFile("旧视频.mp4");
+        _history.LatestUnfinishedResult = ServiceResult<ResumeInfo?>.Success(
+            new ResumeInfo(file, TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(20), false, DateTimeOffset.UtcNow, 1));
+        await _viewModel.RestorePlaylistAsync();
+        await _viewModel.AddPathsAndPlayFirstAsync([file]);
+        await _viewModel.Playlist.ClearAsync();
+        Assert.True((await _viewModel.SavePlaylistSessionAsync()).IsSuccess);
+
+        await _viewModel.RestorePlaylistAsync();
+        await _viewModel.OpenStartupAsync([]);
+
+        Assert.Empty(_viewModel.Playlist.Items);
+        Assert.Equal(0, _history.LatestUnfinishedQueryCount);
+        Assert.Equal(1, _player.OpenCount);
+    }
+
+    [Fact]
+    public async Task SavePlaylistSession_WithRememberPositionDisabled_SavesQueueOnly()
+    {
+        var file = CreateFile("01.mp4");
+        await _viewModel.RestorePlaylistAsync();
+        await _viewModel.AddPathsAndPlayFirstAsync([file]);
+        _viewModel.Player.PlaybackState = PlaybackState.Paused;
+        _viewModel.Player.Position = TimeSpan.FromSeconds(30);
+        _settings.Current.Player.RememberPosition = false;
+
+        Assert.True((await _viewModel.SavePlaylistSessionAsync()).IsSuccess);
+
+        var session = Assert.IsType<PlaylistSessionSettings>(_settings.Current.PlaylistSession);
+        Assert.Equal(file, Assert.Single(session.Paths));
+        Assert.Null(session.MediaPath);
+        Assert.Equal(0, session.PositionTicks);
+    }
+
+    [Fact]
+    public async Task OpenStartup_ExplicitFileAlreadyInRestoredPlaylist_StillPlaysIt()
+    {
+        var first = CreateFile("01.mp4");
+        var second = CreateFile("02.mp4");
+        _settings.Current.PlaylistSession = new PlaylistSessionSettings { Paths = [first, second], MediaPath = first };
+        await _viewModel.RestorePlaylistAsync();
+
+        await _viewModel.OpenStartupAsync([second]);
+
+        Assert.Equal(2, _viewModel.Playlist.Items.Count);
+        Assert.Equal(second, _player.LastRequest?.FilePath);
+        Assert.True(_player.LastRequest?.AutoPlay);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenStartup_ExplicitFolderWithRestoredFiles_PlaysFirstInNaturalOrder(bool allRestored)
+    {
+        var first = CreateFile("02.mp4");
+        var second = CreateFile("10.mp4");
+        _settings.Current.PlaylistSession = new PlaylistSessionSettings
+        {
+            Paths = allRestored ? [second, first] : [first]
+        };
+        await _viewModel.RestorePlaylistAsync();
+
+        await _viewModel.OpenStartupAsync([_root]);
+
+        Assert.Equal(2, _viewModel.Playlist.Items.Count);
+        Assert.Equal(first, _player.LastRequest?.FilePath);
+    }
 
     [Fact]
     public async Task OpenStartup_WithoutArguments_DisplaysUnfinishedVideoPausedAtSavedPosition()

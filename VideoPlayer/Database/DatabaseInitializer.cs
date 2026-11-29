@@ -82,7 +82,11 @@ public sealed class DatabaseInitializer
             .UseSqlite(GetConnectionString())
             .Options;
         await using var context = new VideoPlayerDbContext(options);
-        await context.Database.MigrateAsync(timeoutCts.Token);
+        // 已完成迁移的数据库无需再申请 EF 迁移锁，旧锁残留也能正常读写历史。
+        if ((await context.Database.GetPendingMigrationsAsync(timeoutCts.Token)).Any())
+        {
+            await context.Database.MigrateAsync(timeoutCts.Token);
+        }
     }
 
     private string GetConnectionString()

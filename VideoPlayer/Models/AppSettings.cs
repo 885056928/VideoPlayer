@@ -14,7 +14,18 @@ public sealed class AppSettings
 
     public ScreenshotSettings Screenshot { get; set; } = new();
 
+    public PlaylistSessionSettings? PlaylistSession { get; set; }
+
     public static AppSettings CreateDefault() => new();
+}
+
+public sealed class PlaylistSessionSettings
+{
+    public string[] Paths { get; set; } = [];
+
+    public string? MediaPath { get; set; }
+
+    public long PositionTicks { get; set; }
 }
 
 public sealed class PlayerSettings
