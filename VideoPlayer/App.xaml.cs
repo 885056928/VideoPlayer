@@ -58,8 +58,8 @@ public partial class App : Application
             MainWindow = window;
             window.Show();
 
-            // 主窗口绑定播放视图后，再处理 Windows“打开方式”传入的完整路径。
-            await viewModel.AddPathsAndPlayFirstAsync(e.Args);
+            // 主窗口绑定播放视图后再打开媒体，以便暂停恢复时也能显示视频画面。
+            await viewModel.OpenStartupAsync(e.Args);
         }
         catch (Exception exception)
         {

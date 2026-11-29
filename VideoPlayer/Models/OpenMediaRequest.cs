@@ -5,4 +5,7 @@ public sealed record OpenMediaRequest(
     TimeSpan StartPosition,
     bool AutoPlay,
     string? ExternalSubtitlePath,
-    string? PreferredAudioLanguage);
+    string? PreferredAudioLanguage)
+{
+    public bool StartPaused { get; init; }
+}

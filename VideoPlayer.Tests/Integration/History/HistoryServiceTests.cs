@@ -147,6 +147,46 @@ public sealed class HistoryServiceTests
     }
 
     [Fact]
+    public async Task GetLatestUnfinishedAsync_IgnoresCompletedAndMissingVideos()
+    {
+        await using var fixture = await DatabaseFixture.CreateAsync();
+        await using var context = await fixture.Factory.CreateDbContextAsync();
+        var oldest = Path.Combine(fixture.Root, "1.mp4");
+        var expected = Path.Combine(fixture.Root, "2.mp4");
+        var finished = Path.Combine(fixture.Root, "3.mp4");
+        var missing = Path.Combine(fixture.Root, "missing.mp4");
+        foreach (var file in new[] { oldest, expected, finished })
+        {
+            await File.WriteAllBytesAsync(file, []);
+        }
+
+        var timestamp = DateTimeOffset.UnixEpoch;
+        var position = TimeSpan.FromSeconds(75);
+        // 插入顺序与播放时间相反，防止误用主键选取最近记录。
+        context.PlaybackHistory.AddRange(
+            Row(finished, 4, true), Row(missing, 3, false), Row(expected, 2, false), Row(oldest, 1, false));
+        await context.SaveChangesAsync();
+
+        var result = await new HistoryService(fixture.Factory).GetLatestUnfinishedAsync();
+
+        Assert.True(result.IsSuccess, result.TechnicalMessage);
+        var info = Assert.IsType<ResumeInfo>(result.Value);
+        Assert.Equal(expected, info.FilePath);
+        Assert.Equal(position, info.LastPosition);
+
+        PlaybackHistory Row(string file, int minute, bool completed) => new()
+        {
+            FilePath = file,
+            PathKey = file.ToUpperInvariant(),
+            FileName = Path.GetFileName(file),
+            LastPlayedAtUtc = timestamp.AddMinutes(minute),
+            DurationTicks = TimeSpan.FromMinutes(2).Ticks,
+            LastPositionTicks = position.Ticks,
+            IsCompleted = completed
+        };
+    }
+
+    [Fact]
     public async Task DatabaseFailure_SetsUnavailableAndReturnsFailureWithoutThrowing()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

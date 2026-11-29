@@ -12,6 +12,8 @@ namespace VideoPlayer.Services;
 
 public sealed class PlayerService : IPlayerService
 {
+    private static readonly TimeSpan StartupFrameTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan StartupFrameCheckInterval = TimeSpan.FromMilliseconds(30);
     private readonly IUiDispatcher _dispatcher;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _commandGate = new(1, 1);
@@ -163,6 +165,12 @@ public sealed class PlayerService : IPlayerService
             try
             {
                 newMedia = new Media(_libVlc, new Uri(path));
+                if (request.StartPaused)
+                {
+                    // 仍启动解码来显示恢复位置的画面，由 VLC 在开始时进入暂停，避免先播放一段。
+                    newMedia.AddOption(":start-paused");
+                }
+
                 if (request.StartPosition > TimeSpan.Zero)
                 {
                     newMedia.AddOption(
@@ -195,7 +203,7 @@ public sealed class PlayerService : IPlayerService
                 Transition(PlaybackState.Opening, sessionId);
                 PostMediaOpened(sessionId, path);
 
-                if (request.AutoPlay && !_mediaPlayer.Play())
+                if ((request.AutoPlay || request.StartPaused) && !_mediaPlayer.Play())
                 {
                     Transition(PlaybackState.Error, sessionId);
                     RaiseFailure(
@@ -207,6 +215,11 @@ public sealed class PlayerService : IPlayerService
                         ErrorCode.InvalidState,
                         "无法开始播放。",
                         "MediaPlayer.Play returned false.");
+                }
+
+                if (request.StartPaused)
+                {
+                    await PreparePausedFrameAsync(_media, request.StartPosition, cancellationToken).ConfigureAwait(false);
                 }
 
                 return ServiceResult<MediaSessionInfo>.Success(
@@ -221,6 +234,11 @@ public sealed class PlayerService : IPlayerService
             {
                 newMedia?.Dispose();
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 新的打开请求会取消旧的启动准备，不把正常替换报告成播放失败。
+            throw;
         }
         catch (Exception exception)
         {
@@ -237,6 +255,68 @@ public sealed class PlayerService : IPlayerService
         {
             _commandGate.Release();
         }
+    }
+
+    private async Task PreparePausedFrameAsync(Media media, TimeSpan position, CancellationToken cancellationToken)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        if (!await WaitForStartupFrameStateAsync(
+            () => _mediaPlayer.State == VLCState.Paused && (position <= TimeSpan.Zero || _mediaPlayer.IsSeekable),
+            elapsed, cancellationToken).ConfigureAwait(false))
+        {
+            _logger.Debug("The startup video did not become ready while paused.");
+            return;
+        }
+
+        // 暂停启动可能没有已解码画面，先定位并静音解码，出现首帧后立即暂停。
+        if (position > TimeSpan.Zero)
+        {
+            _mediaPlayer.Time = (long)position.TotalMilliseconds;
+        }
+
+        _mediaPlayer.Mute = true;
+        try
+        {
+            if (!_mediaPlayer.Play())
+            {
+                _logger.Warning("Could not decode a paused startup frame.");
+                return;
+            }
+
+            if (!await WaitForStartupFrameStateAsync(
+                () => media.Statistics.DisplayedPictures > 0,
+                elapsed, cancellationToken).ConfigureAwait(false))
+            {
+                _logger.Debug("The startup video did not display a frame before the deadline.");
+            }
+        }
+        finally
+        {
+            _mediaPlayer.SetPause(true);
+            await WaitForStartupFrameStateAsync(() => _mediaPlayer.State == VLCState.Paused,
+                System.Diagnostics.Stopwatch.StartNew(), CancellationToken.None).ConfigureAwait(false);
+            _mediaPlayer.Mute = _isMuted;
+        }
+    }
+
+    private async Task<bool> WaitForStartupFrameStateAsync(
+        Func<bool> ready,
+        System.Diagnostics.Stopwatch elapsed,
+        CancellationToken cancellationToken)
+    {
+        while (!ready())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (elapsed.Elapsed >= StartupFrameTimeout
+                || _mediaPlayer.State is VLCState.Error or VLCState.Ended or VLCState.Stopped)
+            {
+                return false;
+            }
+
+            await Task.Delay(StartupFrameCheckInterval, cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
     }
 
     public async Task<ServiceResult> PlayAsync(

@@ -33,9 +33,12 @@ public sealed partial class MainViewModel : ObservableObject
     #endregion
 
     #region 方法
+    internal Task OpenStartupAsync(IReadOnlyList<string> paths)
+        => paths.Count == 0 ? Player.RestoreLastUnfinishedAsync() : AddPathsAndPlayFirstAsync(paths);
+
     internal async Task AddPathsAndPlayFirstAsync(IReadOnlyList<string> paths)
     {
-        // 无参数直接启动时保留空白界面，不触发“没有找到视频”的列表错误。
+        // 空路径列表没有可导入的内容，不触发“没有找到视频”的列表错误。
         if (paths.Count == 0)
         {
             return;

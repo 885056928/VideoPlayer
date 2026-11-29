@@ -314,6 +314,9 @@ public sealed class PlayerViewModelHistoryTests
             CancellationToken cancellationToken = default)
             => Task.FromResult(ResumeInfoResult);
 
+        public Task<ServiceResult<ResumeInfo?>> GetLatestUnfinishedAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(ServiceResult<ResumeInfo?>.Success(null));
+
         public Task<ServiceResult> StartPlaybackAsync(
             string filePath,
             string fileName,

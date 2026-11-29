@@ -571,6 +571,34 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         _framePreviewCts?.Cancel();
     }
 
+    internal async Task RestoreLastUnfinishedAsync()
+    {
+        if (IsDisposed || _settingsService?.Current.Player.RememberPosition != true
+            || _historyService?.IsAvailable != true || PlaybackState != PlaybackState.None)
+        {
+            return;
+        }
+
+        var version = Volatile.Read(ref _navigationVersion);
+        var result = await _historyService.GetLatestUnfinishedAsync();
+        if (!result.IsSuccess)
+        {
+            LogNonCriticalFailure(result.Exception, "Failed to restore unfinished video: {TechnicalMessage}", result.TechnicalMessage);
+            return;
+        }
+
+        // 查询历史期间若用户手动打开了文件，较晚返回的启动恢复不能覆盖用户选择。
+        if (result.Value is { } info && !IsNavigationSuperseded(version) && PlaybackState == PlaybackState.None)
+        {
+            await QueueOpenRequestAsync(
+                info.FilePath,
+                PlaybackMath.ClampPosition(info.LastPosition, info.Duration),
+                flushHistory: false,
+                CancellationToken.None,
+                startPaused: true);
+        }
+    }
+
     public async Task<ServiceResult> HandleEndReachedAsync(EndReachedEventArgs args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -806,7 +834,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         TimeSpan startPosition,
         int navigationVersion,
         CancellationToken cancellationToken,
-        bool flushHistory)
+        bool flushHistory,
+        bool startPaused)
     {
         if (IsNavigationSuperseded(navigationVersion))
         {
@@ -814,7 +843,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         }
 
         var resolvedStartPosition = startPosition;
-        if (File.Exists(filePath)
+        if (!startPaused && File.Exists(filePath)
             && _historyService?.IsAvailable == true
             && _settingsService?.Current.Player.RememberPosition == true)
         {
@@ -887,9 +916,12 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         var request = new OpenMediaRequest(
             filePath,
             resolvedStartPosition,
-            AutoPlay: true,
+            AutoPlay: !startPaused,
             ExternalSubtitlePath: externalSubtitlePath,
-            PreferredAudioLanguage: null);
+            PreferredAudioLanguage: null)
+        {
+            StartPaused = startPaused
+        };
         LastError = string.Empty;
         PlaybackState = VideoPlayer.Enums.PlaybackState.Opening;
         var result = await _playerService.OpenAsync(request, cancellationToken);
@@ -1001,7 +1033,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
         string filePath,
         TimeSpan startPosition,
         bool flushHistory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool startPaused = false)
     {
         var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var navigationVersion = Interlocked.Increment(ref _navigationVersion);
@@ -1023,7 +1056,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
                     startPosition,
                     navigationVersion,
                     requestCts.Token,
-                    flushHistory);
+                    flushHistory,
+                    startPaused);
             }
             finally
             {

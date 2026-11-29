@@ -474,6 +474,19 @@ public sealed class FakeHistoryService : IHistoryService
     public ServiceResult<ResumeInfo?> ResumeInfoResult { get; set; } =
         ServiceResult<ResumeInfo?>.Success(null);
 
+    public ServiceResult<ResumeInfo?> LatestUnfinishedResult { get; set; } =
+        ServiceResult<ResumeInfo?>.Success(null);
+
+    public int LatestUnfinishedQueryCount { get; private set; }
+
+    public Func<Task<ServiceResult<ResumeInfo?>>>? LatestUnfinishedHandler { get; set; }
+
+    public Task<ServiceResult<ResumeInfo?>> GetLatestUnfinishedAsync(CancellationToken cancellationToken = default)
+    {
+        LatestUnfinishedQueryCount++;
+        return LatestUnfinishedHandler?.Invoke() ?? Task.FromResult(LatestUnfinishedResult);
+    }
+
     public int StartPlaybackCallCount { get; private set; }
 
     public int ClearCompletedCallCount { get; private set; }

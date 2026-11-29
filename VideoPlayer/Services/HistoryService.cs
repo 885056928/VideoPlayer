@@ -31,24 +31,48 @@ public sealed class HistoryService : IHistoryService
         _isAvailable = isAvailable;
     }
 
-    public async Task<ServiceResult<ResumeInfo?>> GetResumeInfoAsync(
+    public Task<ServiceResult<ResumeInfo?>> GetResumeInfoAsync(
         string filePath,
         CancellationToken cancellationToken = default)
+        => ReadResumeInfoAsync(filePath, cancellationToken);
+
+    public Task<ServiceResult<ResumeInfo?>> GetLatestUnfinishedAsync(
+        CancellationToken cancellationToken = default)
+        => ReadResumeInfoAsync(null, cancellationToken);
+
+    private async Task<ServiceResult<ResumeInfo?>> ReadResumeInfoAsync(
+        string? filePath,
+        CancellationToken cancellationToken)
     {
         if (!IsAvailable)
         {
             return ServiceResult<ResumeInfo?>.Success(null);
         }
 
+        var queryContext = filePath ?? "Find latest unfinished video.";
         try
         {
-            var key = PathHelper.CreatePathKey(filePath);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(DatabaseTimeout);
             var token = timeoutCts.Token;
             await using var context = await _contextFactory.CreateDbContextAsync(token);
-            var row = await context.PlaybackHistory.AsNoTracking()
-                .SingleOrDefaultAsync(x => x.PathKey == key, token);
+            var history = context.PlaybackHistory.AsNoTracking();
+            PlaybackHistory? row;
+            if (filePath is null)
+            {
+                // SQLite 的 EF 提供程序无法按 DateTimeOffset 译成排序 SQL，保留数据库格式并在内存排序。
+                var unfinished = await history.Where(x => !x.IsCompleted).ToListAsync(token);
+                row = unfinished.OrderByDescending(x => x.LastPlayedAtUtc)
+                    .ThenByDescending(x => x.Id)
+                    .FirstOrDefault(x => File.Exists(x.FilePath));
+            }
+            else
+            {
+                var key = PathHelper.CreatePathKey(filePath);
+                row = await history.SingleOrDefaultAsync(x => x.PathKey == key, token);
+            }
+
+            token.ThrowIfCancellationRequested();
             return ServiceResult<ResumeInfo?>.Success(row is null ? null : new ResumeInfo(
                 row.FilePath,
                 TimeSpan.FromTicks(row.DurationTicks),
@@ -63,19 +87,19 @@ public sealed class HistoryService : IHistoryService
             return ServiceResult<ResumeInfo?>.Failure(
                 ErrorCode.DatabaseUnavailable,
                 "播放历史查询超时。",
-                filePath,
+                queryContext,
                 exception);
         }
         catch (OperationCanceledException exception)
         {
             return ServiceResult<ResumeInfo?>.Failure(
-                ErrorCode.Cancelled, "播放历史查询已取消。", filePath, exception);
+                ErrorCode.Cancelled, "播放历史查询已取消。", queryContext, exception);
         }
         catch (Exception exception)
         {
             _isAvailable = false;
             return ServiceResult<ResumeInfo?>.Failure(
-                ErrorCode.DatabaseUnavailable, "播放历史不可用。", filePath, exception);
+                ErrorCode.DatabaseUnavailable, "播放历史不可用。", queryContext, exception);
         }
     }
 

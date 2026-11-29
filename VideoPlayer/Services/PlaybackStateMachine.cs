@@ -8,7 +8,7 @@ public sealed class PlaybackStateMachine
         new Dictionary<PlaybackState, PlaybackState[]>
         {
             [PlaybackState.None] = [PlaybackState.Opening],
-            [PlaybackState.Opening] = [PlaybackState.Playing, PlaybackState.Stopped, PlaybackState.Error],
+            [PlaybackState.Opening] = [PlaybackState.Playing, PlaybackState.Paused, PlaybackState.Stopped, PlaybackState.Error],
             [PlaybackState.Playing] = [PlaybackState.Paused, PlaybackState.Stopped, PlaybackState.Ended, PlaybackState.Error],
             [PlaybackState.Paused] = [PlaybackState.Playing, PlaybackState.Stopped, PlaybackState.Error],
             [PlaybackState.Stopped] = [PlaybackState.Opening],

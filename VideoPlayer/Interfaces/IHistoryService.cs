@@ -12,6 +12,9 @@ public interface IHistoryService
         string filePath,
         CancellationToken cancellationToken = default);
 
+    Task<ServiceResult<ResumeInfo?>> GetLatestUnfinishedAsync(
+        CancellationToken cancellationToken = default);
+
     Task<ServiceResult> StartPlaybackAsync(
         string filePath,
         string fileName,

@@ -18,18 +18,86 @@ public sealed class MainViewModelOpenPathsTests : IAsyncLifetime
         Directory.CreateDirectory(_root);
         _player = new FakePlayerService(1);
         var playlist = new PlaylistService(new FileService());
-        var settings = new FakeSettingsService();
-        var player = new PlayerViewModel(_player, playlist, settings, new FakeDialogService());
+        _settings = new FakeSettingsService();
+        _history = new FakeHistoryService();
+        var player = new PlayerViewModel(_player, playlist, _settings, new FakeDialogService(), historyService: _history);
         _viewModel = new MainViewModel(
             player,
             new PlaylistViewModel(playlist, new ImmediateUiDispatcher()),
             new VideoInfoViewModel(new MediaInfoService(_player)),
-            settings);
+            _settings);
     }
 
     private readonly string _root;
     private readonly FakePlayerService _player;
+    private readonly FakeHistoryService _history;
+    private readonly FakeSettingsService _settings;
     private readonly MainViewModel _viewModel;
+
+    [Fact]
+    public async Task OpenStartup_WithoutArguments_DisplaysUnfinishedVideoPausedAtSavedPosition()
+    {
+        var file = CreateFile("上次视频.mp4");
+        var position = TimeSpan.FromSeconds(75);
+        _history.LatestUnfinishedResult = ServiceResult<ResumeInfo?>.Success(
+            new ResumeInfo(file, TimeSpan.FromMinutes(2), position, false, DateTimeOffset.UtcNow, 1));
+        _player.SnapshotOverride = _player.Snapshot with { State = PlaybackState.Paused, MediaPath = file };
+
+        await _viewModel.OpenStartupAsync([]);
+
+        var request = Assert.IsType<OpenMediaRequest>(_player.LastRequest);
+        Assert.Equal(file, request.FilePath);
+        Assert.Equal(position, request.StartPosition);
+        Assert.True(request.StartPaused);
+        Assert.False(request.AutoPlay);
+        Assert.Equal(PlaybackState.Paused, _viewModel.Player.PlaybackState);
+        Assert.Equal(file, Assert.Single(_viewModel.Playlist.Items).FilePath);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task OpenStartup_WithExplicitFileOrResumeDisabled_DoesNotQueryLastVideo(
+        bool passFile,
+        bool rememberPosition)
+    {
+        _settings.Current.Player.RememberPosition = rememberPosition;
+        var file = CreateFile("显式打开.mp4");
+
+        await _viewModel.OpenStartupAsync(passFile ? [file] : []);
+
+        Assert.Equal(0, _history.LatestUnfinishedQueryCount);
+        Assert.Equal(passFile ? file : null, _player.LastRequest?.FilePath);
+        Assert.Equal(passFile, _player.LastRequest?.AutoPlay == true);
+    }
+
+    [Fact]
+    public async Task OpenStartup_WhenHistoryHasNoCandidate_LeavesPlayerEmpty()
+    {
+        await _viewModel.OpenStartupAsync([]);
+
+        Assert.Equal(1, _history.LatestUnfinishedQueryCount);
+        Assert.Equal(0, _player.OpenCount);
+        Assert.Empty(_viewModel.Playlist.Items);
+    }
+
+    [Fact]
+    public async Task OpenStartup_WhenUserOpensVideoDuringHistoryRead_KeepsUserSelection()
+    {
+        var pending = new TaskCompletionSource<ServiceResult<ResumeInfo?>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _history.LatestUnfinishedHandler = () => pending.Task;
+        var startup = _viewModel.OpenStartupAsync([]);
+        var selected = CreateFile("手动选择.mp4");
+        await _viewModel.Player.OpenAsync(selected);
+
+        var old = CreateFile("旧记录.mp4");
+        pending.SetResult(ServiceResult<ResumeInfo?>.Success(
+            new ResumeInfo(old, TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(75), false, DateTimeOffset.UtcNow, 1)));
+        await startup;
+
+        Assert.Equal(1, _player.OpenCount);
+        Assert.Equal(selected, _player.LastRequest?.FilePath);
+    }
 
     [Fact]
     public async Task OpenPaths_ChineseAndSpacePath_AddsVideoAndRequestsAutoPlay()
