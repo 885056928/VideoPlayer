@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using VideoPlayer.Enums;
 using VideoPlayer.Helpers;
 using VideoPlayer.ViewModels;
 
@@ -56,6 +57,28 @@ public partial class PlayerView : UserControl, IDisposable
     private void PlayerView_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         ShowControlBar();
+    }
+
+    private async void OverlayRoot_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // 画面只切换正在播放或已暂停的媒体，双击的第二次按下不再切换。
+        if (e.ClickCount != 1
+            || DataContext is not PlayerViewModel viewModel
+            || viewModel.PlaybackState is not (PlaybackState.Playing or PlaybackState.Paused)
+            || !viewModel.TogglePlaybackCommand.CanExecute(null))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        try
+        {
+            await viewModel.TogglePlaybackCommand.ExecuteAsync(null);
+        }
+        catch (Exception exception)
+        {
+            Serilog.Log.Warning(exception, "Failed to toggle playback from a video surface click.");
+        }
     }
 
     private void ControlBarTimer_Tick(object? sender, EventArgs e)

@@ -161,7 +161,9 @@
                        Grid.Row="0"
                        MediaPlayer="{Binding MediaPlayer}"
                        Background="{DynamicResource BackgroundBrush}">
-            <Grid x:Name="OverlayRoot" Background="{DynamicResource VideoOverlayHitTestBrush}">
+            <Grid x:Name="OverlayRoot"
+                  Background="{DynamicResource VideoOverlayHitTestBrush}"
+                  MouseLeftButtonDown="OverlayRoot_MouseLeftButtonDown">
                 <Grid IsHitTestVisible="False">
                     <Border x:Name="EmptyState"
                             HorizontalAlignment="Center"
