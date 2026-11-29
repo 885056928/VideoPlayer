@@ -114,11 +114,15 @@
 
                     <Button
                         x:Name="HeaderOpenFolderButton"
+                        Width="Auto"
+                        Padding="9,0"
                         AutomationProperties.Name="打开视频文件夹"
                         Click="OpenFolder_Click"
-                        Content="&#xE8B7;"
+                        Content="打开文件夹"
+                        FontFamily="Segoe UI"
+                        FontSize="12"
                         Style="{StaticResource HeaderIconButtonStyle}"
-                        ToolTip="打开视频文件夹" />
+                        ToolTip="打开视频文件夹（Ctrl+Shift+O，包含子文件夹）" />
                     <Button
                         x:Name="HeaderFullscreenButton"
                         AutomationProperties.Name="全屏"

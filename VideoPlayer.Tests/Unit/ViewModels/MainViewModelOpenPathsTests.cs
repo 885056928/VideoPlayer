@@ -1,6 +1,8 @@
 using System.IO;
 using VideoPlayer.Enums;
 using VideoPlayer.Interfaces;
+using VideoPlayer.Models;
+using VideoPlayer.Models.Events;
 using VideoPlayer.Services;
 using VideoPlayer.Tests.Fakes;
 using VideoPlayer.ViewModels;
@@ -70,6 +72,39 @@ public sealed class MainViewModelOpenPathsTests : IAsyncLifetime
         Assert.Equal(file, Assert.Single(_viewModel.Playlist.Items).FilePath);
         Assert.Equal(file, _player.LastRequest?.FilePath);
         Assert.True(_player.LastRequest?.AutoPlay);
+    }
+
+    [Fact]
+    public async Task OpenPaths_Folder_PlaysVideosInNaturalOrderUntilLastVideoEnds()
+    {
+        var third = CreateFile("10.mp4");
+        var first = CreateFile("1.mp4");
+        var second = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "2")).FullName, "视频.MKV");
+        File.WriteAllBytes(second, []);
+        CreateFile("说明.txt");
+        long sessionId = 0;
+        _player.OpenHandler = (request, _) => Task.FromResult(ServiceResult<MediaSessionInfo>.Success(
+            new MediaSessionInfo(++sessionId, request.FilePath, request.AutoPlay, TimeSpan.Zero, DateTimeOffset.UtcNow)));
+
+        await _viewModel.AddPathsAndPlayFirstAsync([_root]);
+
+        var expectedOrder = new[] { first, second, third };
+        Assert.Equal(expectedOrder, _viewModel.Playlist.Items.Select(item => item.FilePath));
+        foreach (var path in expectedOrder)
+        {
+            Assert.Equal(path, _player.LastRequest?.FilePath);
+            Assert.True(_player.LastRequest?.AutoPlay);
+            var result = await _viewModel.Player.HandleEndReachedAsync(new EndReachedEventArgs
+            {
+                MediaSessionId = sessionId,
+                FilePath = path,
+                OccurredAtUtc = DateTimeOffset.UtcNow
+            });
+            Assert.True(result.IsSuccess, result.UserMessage);
+        }
+
+        Assert.Equal(expectedOrder.Length, _player.OpenCount);
+        Assert.Empty(_viewModel.Player.LastError);
     }
 
     [Fact]

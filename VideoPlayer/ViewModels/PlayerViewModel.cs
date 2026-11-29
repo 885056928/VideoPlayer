@@ -347,35 +347,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
 
     [RelayCommand]
     public Task<ServiceResult> NextAsync()
-    {
-        var playlistService = _playlistService;
-        if (playlistService is null)
-        {
-            return Task.FromResult(ServiceResult.Failure(
-                ErrorCode.InvalidState,
-                "导航不可用。",
-                "Playlist service is unavailable."));
-        }
-
-        var next = playlistService.GetNext();
-        if (!next.IsSuccess)
-        {
-            LastError = next.UserMessage;
-            return Task.FromResult(ServiceResult.Failure(
-                next.ErrorCode,
-                next.UserMessage,
-                next.TechnicalMessage,
-                next.Exception));
-        }
-
-        return RunOnUiAsync(
-            () => QueueOpenRequestAsync(
-                next.Value!.FilePath,
-                TimeSpan.Zero,
-                flushHistory: true,
-                CancellationToken.None),
-            CancellationToken.None);
-    }
+        => OpenNextAsync(automatic: false);
 
     [RelayCommand]
     public Task<ServiceResult> PreviousAsync()
@@ -666,8 +638,45 @@ public sealed partial class PlayerViewModel : ObservableObject, IAsyncDisposable
                 return Task.FromResult(CreateSupersededResult());
             }
 
-            return NextAsync();
+            return OpenNextAsync(automatic: true);
         }, CancellationToken.None);
+    }
+
+    private Task<ServiceResult> OpenNextAsync(bool automatic)
+    {
+        var playlistService = _playlistService;
+        if (playlistService is null)
+        {
+            return Task.FromResult(ServiceResult.Failure(
+                ErrorCode.InvalidState,
+                "导航不可用。",
+                "Playlist service is unavailable."));
+        }
+
+        var next = playlistService.GetNext();
+        if (!next.IsSuccess)
+        {
+            // 自动续播遇到空列表或最后一项属于正常结束，手动切换时仍保留提示。
+            if (automatic && next.ErrorCode == ErrorCode.InvalidState)
+            {
+                return Task.FromResult(ServiceResult.Success());
+            }
+
+            LastError = next.UserMessage;
+            return Task.FromResult(ServiceResult.Failure(
+                next.ErrorCode,
+                next.UserMessage,
+                next.TechnicalMessage,
+                next.Exception));
+        }
+
+        return RunOnUiAsync(
+            () => QueueOpenRequestAsync(
+                next.Value!.FilePath,
+                TimeSpan.Zero,
+                flushHistory: true,
+                CancellationToken.None),
+            CancellationToken.None);
     }
 
     public void BeginSeek() => BeginSeek(Position);
