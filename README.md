@@ -59,7 +59,7 @@ dotnet run --project VideoPlayer/VideoPlayer.csproj -c Release --no-build --no-r
 **Windows 打开方式与启动参数**：右键视频选择“打开方式”，浏览到发布目录中的 `VideoPlayer.exe`；程序完成初始化并显示窗口后，会将传入的视频加入播放列表并自动播放第一项。中文和带空格的路径可直接使用。也可将视频拖到 EXE / 快捷方式图标，或从项目根目录运行：
 
 ```powershell
-& '.\artifacts\publish\win-x64\VideoPlayer.exe' 'C:\视频\示例 视频.mp4'
+& '.\artifacts\publish\VideoPlayer.exe' 'C:\视频\示例 视频.mp4'
 ```
 
 多个视频参数按传入顺序加入列表，跳过不存在或不支持的文件。手工输入命令时，每个带空格的路径应单独加引号。更新桌面程序时请替换完整发布文件夹，并让“打开方式”指向新版 EXE，保留随包提供的运行时和 LibVLC 依赖。
@@ -176,23 +176,18 @@ pwsh -NoProfile -File scripts/acceptance/Invoke-Acceptance.ps1
 
 ## 发布
 
-在 `artifacts/publish/` 中双击 `Publish.cmd` 即可一键生成运行程序和发布压缩包（需要 PowerShell 7 和项目要求的 .NET SDK）。也可在项目根目录执行以下命令；从其他目录调用时使用脚本的绝对路径：
+双击 `artifacts/publish/Publish.cmd`，发布成功后在同一目录生成 **`VideoPlayer.exe`**。只需复制这个文件到 Windows x64 电脑，双击即可运行。程序内含 .NET 运行时、SQLite、LibVLC 插件和许可证，首次启动会自动解包到当前用户的临时目录。
+
+发布需要 PowerShell 7 和项目要求的 .NET SDK。也可以在项目根目录运行以下任一命令。
 
 ```powershell
 pwsh -NoProfile -File artifacts/publish/Publish.ps1
-```
-
-脚本先调用现有发布流程，再在 `artifacts/publish/` 生成 `VideoPlayer-win-x64-时间戳.zip` 和对应的 `.zip.sha256` 校验文件。重复执行会重新生成 `win-x64/` 运行目录、保留旧压缩包；发布失败立即停止，不会把旧程序误打包为新版本。ZIP 内包含完整的 `win-x64/` 文件夹，解压后运行 `VideoPlayer.exe`。脚本不会自动启动播放器。
-
-仅生成 Windows x64 自包含文件夹时，仍可单独执行：
-
-```powershell
 pwsh -NoProfile -File scripts/acceptance/Publish-Release.ps1
 ```
 
-输出为 `artifacts/publish/win-x64/`，该目录会在发布时重新生成。运行其中的 `VideoPlayer.exe` 即可启动；目标机器无须单独安装 .NET 运行时。分发时应保留整个输出目录，包含 LibVLC 原生库、插件和 `LICENSES/`，不能只复制 EXE。
+两个入口都将运行程序写入 `artifacts/publish/VideoPlayer.exe`。脚本先在独立目录生成并检查单文件，成功后替换上次的 EXE，并在控制台显示 SHA256。若目标文件正被占用，请关闭该播放器后重新发布。
 
-源码仓库忽略 `bin/`、`obj/`、IDE 缓存、测试结果及 `artifacts/` 下的生成产物，仅将 `artifacts/publish/Publish.ps1`、`Publish.cmd` 两个发布入口纳入版本管理。可通过 `pwsh -NoProfile -File scripts/acceptance/Test-PublishAutomation.ps1` 验证打包、校验文件、重复发布和失败退出行为，该回归检查使用隔离目录，不重复构建播放器。
+运行 `pwsh -NoProfile -File scripts/acceptance/Test-PublishAutomation.ps1` 可在隔离目录验证单文件发布参数、重复发布、校验值和失败时保留旧版本的行为。
 
 ## 常见问题
 

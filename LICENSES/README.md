@@ -1,6 +1,7 @@
 # Third-Party License Notices
 
-This directory is copied into every self-contained `win-x64` folder publish.
+This directory is bundled in each self-contained Windows x64 executable.
+The runtime extracts it alongside the application files on first launch.
 `scripts/acceptance/Publish-Release.ps1` also copies license, notice,
 copyright, and copying files supplied by NuGet packages to
 `LICENSES/packages/<package>/<version>/` and generates
@@ -43,8 +44,8 @@ along with this library. If not, see
 
 The application dynamically uses the unmodified LibVLC native binaries
 from `VideoLAN.LibVLC.Windows`. No GPL-only VLC modules are statically
-linked into the application. Native files and notices supplied by the
-NuGet package must remain with the published folder.
+linked into the application. Keep the native files and notices supplied
+by the NuGet package together in the executable.
 
 ## Other Package Notices
 

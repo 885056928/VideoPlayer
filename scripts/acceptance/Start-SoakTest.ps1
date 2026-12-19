@@ -52,7 +52,7 @@ if ($null -eq ('VideoPlayer.Acceptance.NativeMethods' -as [type])) {
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $artifactsRoot = [IO.Path]::GetFullPath((Join-Path $root 'artifacts'))
 $output = Assert-PathUnder -Path (Join-Path $artifactsRoot 'acceptance') -Parent $artifactsRoot
-$executable = Join-Path $root 'artifacts/publish/win-x64/VideoPlayer.exe'
+$executable = Join-Path $root 'artifacts/publish/VideoPlayer.exe'
 $csvPath = Join-Path $output 'soak.csv'
 
 $mediaPath = (Resolve-Path -LiteralPath $MediaFolder).Path

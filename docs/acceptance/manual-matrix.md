@@ -1,6 +1,6 @@
 # Manual Acceptance Matrix
 
-Run this matrix against `artifacts/publish/win-x64/VideoPlayer.exe`.
+Run this matrix against `artifacts/publish/VideoPlayer.exe`.
 Record the date, machine, application commit/version, media paths, exact
 commands, and evidence paths for every executed case. `Pending` means the
 case has not yet been executed; it is not a pass result.

@@ -34,4 +34,15 @@
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.23.1" />
   </ItemGroup>
+  <!-- 仅在发布脚本已备齐许可证时，将它们随原生插件一起打包。 -->
+  <ItemGroup Condition="'$(PublishBundleRoot)' != ''">
+    <Content Include="$(PublishBundleRoot)\LICENSES\**\*"
+             Link="LICENSES\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="WritePublishBundleManifest" AfterTargets="PrepareForBundle"
+          Condition="'$(PublishBundleRoot)' != '' and '$(PublishSingleFile)' == 'true'">
+    <WriteLinesToFile File="$(PublishBundleRoot)\bundle-files.txt"
+                      Lines="@(FilesToBundle->'%(RelativePath)')" Overwrite="true" />
+  </Target>
 </Project>

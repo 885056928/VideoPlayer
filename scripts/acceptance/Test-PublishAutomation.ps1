@@ -2,95 +2,97 @@
 $ErrorActionPreference = 'Stop'
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$automation = Join-Path $root 'artifacts/publish/Publish.ps1'
-if (-not (Test-Path -LiteralPath $automation -PathType Leaf)) {
-    throw '一键发布入口不存在。'
-}
 $testRoot = Join-Path $root ('artifacts/publish-tests/' + [Guid]::NewGuid().ToString('N'))
-
-function New-PublishFixture {
-    param([string]$Name, [string]$Publisher)
-
-    $fixture = Join-Path $testRoot $Name
-    New-Item -ItemType Directory -Path (Join-Path $fixture 'artifacts/publish') -Force | Out-Null
-    New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts/acceptance') -Force | Out-Null
-    Copy-Item -LiteralPath $automation -Destination (Join-Path $fixture 'artifacts/publish/Publish.ps1')
-    Set-Content -LiteralPath (Join-Path $fixture 'scripts/acceptance/Publish-Release.ps1') -Value $Publisher -Encoding utf8
-    return $fixture
+$fixture = Join-Path $testRoot '中文 路径'
+$publish = Join-Path $fixture 'artifacts/publish'
+$entry = Join-Path $publish 'Publish.ps1'
+$executable = Join-Path $publish 'VideoPlayer.exe'
+foreach ($directory in @('artifacts/publish', 'scripts/acceptance', 'VideoPlayer', 'LICENSES', 'tools')) {
+    New-Item -ItemType Directory -Path (Join-Path $fixture $directory) -Force | Out-Null
 }
+Copy-Item -LiteralPath (Join-Path $root 'artifacts/publish/Publish.ps1') -Destination $entry
+Copy-Item -LiteralPath (Join-Path $root 'scripts/acceptance/Publish-Release.ps1') -Destination (Join-Path $fixture 'scripts/acceptance')
+Set-Content -LiteralPath (Join-Path $fixture 'VideoPlayer/VideoPlayer.csproj') -Value '<Project />'
+Set-Content -LiteralPath (Join-Path $fixture 'VideoPlayer/packages.lock.json') -Value '{}'
+Set-Content -LiteralPath (Join-Path $fixture 'LICENSES/README.md') -Value 'license'
 
-# 隔离耗时的 dotnet 发布边界，实际执行入口、ZIP 打包、校验文件生成及失败传播。
-$success = New-PublishFixture '中文 路径 success' @'
-$output = Join-Path $PSScriptRoot '../../artifacts/publish/win-x64'
-New-Item -ItemType Directory -Path (Join-Path $output 'libvlc/win-x64/plugins') -Force | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $output 'LICENSES') -Force | Out-Null
-[IO.File]::WriteAllBytes((Join-Path $output 'VideoPlayer.exe'), [byte[]](77, 90, 0, 1))
-Set-Content -LiteralPath (Join-Path $output 'libvlc/win-x64/plugins/sample.dll') -Value 'plugin'
-Set-Content -LiteralPath (Join-Path $output 'LICENSES/NOTICE.txt') -Value 'license'
+# 只替换耗时的 SDK 命令，实际执行两个发布入口并检查失败时的旧版本保护。
+$fakeSdk = @'
+$ErrorActionPreference = 'Stop'
+if ((Get-Location).Path -ne (Split-Path -Parent $PSScriptRoot)) { throw '未从项目根目录调用 SDK。' }
+$artifacts = $args[[array]::IndexOf($args, '--artifacts-path') + 1]
+if ('-p:PublishSingleFile=true' -notin $args) { throw '缺少单文件设置。' }
+if ($args[0] -eq 'restore') {
+    if ($env:PLAYER_TEST_CASE -eq 'restore-failed') { exit 22 }
+    $obj = Join-Path $artifacts 'obj/VideoPlayer'
+    New-Item -ItemType Directory -Path $obj -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $obj 'project.assets.json') -Value '{"libraries":{}}'
+    exit 0
+}
+if ($args[0] -ne 'publish' -or '--self-contained' -notin $args -or
+    '-p:IncludeAllContentForSelfExtract=true' -notin $args -or
+    '-p:EnableCompressionInSingleFile=true' -notin $args -or
+    '-p:Platform=x64' -notin $args -or '--no-restore' -notin $args) {
+    throw '发布参数不完整。'
+}
+$stage = ($args -like '-p:PublishBundleRoot=*')[0].Substring('-p:PublishBundleRoot='.Length)
+foreach ($file in @('LICENSES/README.md', 'LICENSES/PACKAGE-NOTICES.txt')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $stage $file))) { throw "缺少 $file" }
+}
+$output = $args[[array]::IndexOf($args, '-o') + 1]
+New-Item -ItemType Directory -Path $output -Force | Out-Null
+$files = @('VideoPlayer.dll', 'VideoPlayer.deps.json', 'VideoPlayer.runtimeconfig.json',
+    'System.Private.CoreLib.dll', 'e_sqlite3.dll', 'libvlc/win-x64/libvlc.dll', 'libvlc/win-x64/libvlccore.dll',
+    'LICENSES/README.md', 'LICENSES/PACKAGE-NOTICES.txt')
+if ($env:PLAYER_TEST_CASE -ne 'missing-plugins') {
+    $files += 'libvlc/win-x64/plugins/codec/sample.dll'
+}
+Set-Content -LiteralPath (Join-Path $stage 'bundle-files.txt') -Value $files
+if ($env:PLAYER_TEST_CASE -ne 'missing-exe') {
+    Set-Content -LiteralPath (Join-Path $output 'VideoPlayer.exe') -Value "MZ-$env:PLAYER_TEST_CASE" -NoNewline
+}
+if ($env:PLAYER_TEST_CASE -eq 'publish-failed') { exit 23 }
+if ($env:PLAYER_TEST_CASE -eq 'extra-file') {
+    Set-Content -LiteralPath (Join-Path $output 'sidecar.dll') -Value 'unexpected'
+}
+exit 0
 '@
-foreach ($run in 1..2) {
-    # 从仓库外启动，验证入口不依赖当前工作目录；再次运行应保留旧包。
-    Push-Location ([IO.Path]::GetPathRoot($root))
-    try {
-        $console = & pwsh -NoProfile -File (Join-Path $success 'artifacts/publish/Publish.ps1') 2>&1
-        $result = $LASTEXITCODE
-    } finally {
-        Pop-Location
-    }
-    if ($result -ne 0) {
-        throw "成功场景运行失败：$console"
-    }
-    $archives = @(Get-ChildItem -LiteralPath (Join-Path $success 'artifacts/publish') -Filter '*.zip' -File)
-    if ($archives.Count -ne $run) {
-        throw '重复发布没有保留独立压缩包。'
-    }
-}
-foreach ($archive in $archives) {
-    $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
-    try {
-        foreach ($entry in @('win-x64/VideoPlayer.exe', 'win-x64/libvlc/win-x64/plugins/sample.dll', 'win-x64/LICENSES/NOTICE.txt')) {
-            if ($null -eq $zip.GetEntry($entry)) {
-                throw "压缩包丢失必要文件：$entry"
-            }
-        }
-        $stream = $zip.GetEntry('win-x64/VideoPlayer.exe').Open()
-        try {
-            if ($stream.ReadByte() -ne 77 -or $stream.ReadByte() -ne 90) {
-                throw '压缩包中的程序内容不一致。'
-            }
-        } finally {
-            $stream.Dispose()
-        }
-    } finally {
-        $zip.Dispose()
-    }
-    $expectedHash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash
-    $checksum = Get-Content -LiteralPath ($archive.FullName + '.sha256') -Raw
-    if (-not $checksum.StartsWith($expectedHash, [StringComparison]::OrdinalIgnoreCase) -or
-        -not $checksum.Contains($archive.Name)) {
-        throw 'SHA256 校验文件与压缩包不匹配。'
-    }
-}
-Write-Host 'PASS: 发布打包、中文空格路径、仓库外调用、重复发布及 SHA256。'
+Set-Content -LiteralPath (Join-Path $fixture 'tools/dotnet.ps1') -Value $fakeSdk -Encoding utf8
 
-foreach ($case in @(
-    @{ Name = 'publish-failed'; Publisher = 'exit 23'; ExpectedExit = 23 },
-    @{ Name = 'missing-exe'; Publisher = 'exit 0'; ExpectedExit = 1 }
-)) {
-    $fixture = New-PublishFixture $case.Name $case.Publisher
-    # 失败发布时，即使旧输出存在，也不能误打包为本次成功产物。
-    if ($case.Name -eq 'publish-failed') {
-        $staleOutput = Join-Path $fixture 'artifacts/publish/win-x64'
-        New-Item -ItemType Directory -Path $staleOutput -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $staleOutput 'VideoPlayer.exe') -Value 'old executable'
+$originalPath = $env:PATH
+$originalCase = $env:PLAYER_TEST_CASE
+Push-Location ([IO.Path]::GetPathRoot($root))
+try {
+    $env:PATH = (Join-Path $fixture 'tools') + [IO.Path]::PathSeparator + $originalPath
+    foreach ($case in @(
+        @{ Name = 'first'; ExpectedExit = 0 },
+        @{ Name = 'second'; ExpectedExit = 0 },
+        @{ Name = 'restore-failed'; ExpectedExit = 22 },
+        @{ Name = 'publish-failed'; ExpectedExit = 23 },
+        @{ Name = 'missing-exe'; ExpectedExit = 1 },
+        @{ Name = 'extra-file'; ExpectedExit = 1 },
+        @{ Name = 'missing-plugins'; ExpectedExit = 1 }
+    )) {
+        $env:PLAYER_TEST_CASE = $case.Name
+        $console = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File $entry 2>&1
+        if ($LASTEXITCODE -ne $case.ExpectedExit) {
+            throw "$($case.Name) 退出码异常：$LASTEXITCODE。$console"
+        }
+        if ($case.ExpectedExit -eq 0) {
+            $expected = "MZ-$($case.Name)"
+            $hash = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash
+            if (($console -join ' ') -notmatch $hash) { throw '输出的 SHA256 校验值与 EXE 不符。' }
+        }
+        if ([IO.File]::ReadAllText($executable) -ne $expected) {
+            throw "$($case.Name) 没有保留最近一次发布成功的 EXE。"
+        }
+        $extra = Get-ChildItem -LiteralPath $publish -Force | Where-Object Name -notin @('Publish.ps1', 'VideoPlayer.exe')
+        if ($extra) { throw "发布目录出现额外文件：$extra" }
+        Write-Host "PASS $($case.Name)"
     }
-    $console = & pwsh -NoProfile -File (Join-Path $fixture 'artifacts/publish/Publish.ps1') 2>&1
-    if ($LASTEXITCODE -ne $case.ExpectedExit) {
-        throw "$($case.Name) 未正确返回失败：$console"
-    }
-    if (@(Get-ChildItem -LiteralPath (Join-Path $fixture 'artifacts/publish') -Filter '*.zip' -File).Count -ne 0) {
-        throw "$($case.Name) 仍生成了压缩包。"
-    }
-    Write-Host "PASS: $($case.Name) 停止打包并返回失败。"
+} finally {
+    Pop-Location
+    $env:PATH = $originalPath
+    $env:PLAYER_TEST_CASE = $originalCase
 }
 Write-Host "Publish automation tests passed. Evidence: $testRoot"
