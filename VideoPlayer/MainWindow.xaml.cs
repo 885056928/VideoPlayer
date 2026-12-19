@@ -139,9 +139,16 @@ public partial class MainWindow : Window
 
         _shutdownStarted = true;
         IsEnabled = false;
+        _updateCancellation?.Cancel();
         DisposeView();
         try
         {
+            // 等待取消下载并清理临时文件，再释放应用服务和日志。
+            if (_updateTask is not null)
+            {
+                await _updateTask;
+            }
+
             if (Application.Current is App app)
             {
                 await app.DisposeServicesAsync();
@@ -167,6 +174,7 @@ public partial class MainWindow : Window
         _viewModel.Playlist.PlayRequested -= Playlist_PlayRequested;
         DisposeView();
         base.OnClosed(e);
+        RestartAfterUpdate();
     }
 
     private void VideoOverlay_Loaded(object sender, RoutedEventArgs e)

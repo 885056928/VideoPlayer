@@ -61,6 +61,8 @@ public partial class App : Application
 
             // 主窗口绑定播放视图后再打开媒体，以便暂停恢复时也能显示视频画面。
             await viewModel.OpenStartupAsync(e.Args);
+            // 先处理启动参数和续播提示，更新检查不占用媒体打开流程。
+            await window.CheckForUpdatesAsync();
         }
         catch (Exception exception)
         {

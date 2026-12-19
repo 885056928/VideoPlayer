@@ -18,6 +18,7 @@
     <ApplicationIcon>Resources\Icons\VideoPlayer.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="SingleFile" Value="$(PublishSingleFile)" />
     <Resource Include="Resources\Icons\VideoPlayer.ico" />
     <Resource Include="Resources\Icons\VideoPlayer.png" />
   </ItemGroup>
