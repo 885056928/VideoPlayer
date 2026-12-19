@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'GitHubRelease.ps1')
 
 function Assert-PathUnder {
     param(
@@ -129,6 +130,12 @@ $assetsFile = Join-Path $stage 'obj/VideoPlayer/project.assets.json'
 # 从仓库外启动时也要解析根目录的 global.json 和本地 SDK。
 Push-Location -LiteralPath $root
 try {
+    # 同一工作区的发布串行执行，防止校验与上传之间 EXE 被另一次发布替换。
+    $lockPath = Join-Path $publishRoot '.release.lock'
+    $releaseLock = [IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite,
+        [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+    $plan = Get-GitHubReleasePlan
+    Write-Host "正在生成 $($plan.Repository) $($plan.Tag)"
     New-Item -ItemType Directory -Path $stage | Out-Null
     # 单文件发布会额外还原 SDK 分析工具，隔离中间产物和锁文件，避免影响常规构建。
     Copy-Item -LiteralPath (Join-Path $root 'VideoPlayer/packages.lock.json') -Destination $lockFile
@@ -139,6 +146,8 @@ try {
         "-p:NuGetLockFilePath=$lockFile",
         # 项目使用 AnyCPU 解决方案配置，显式只打包目标架构的 VLC 插件。
         '-p:Platform=x64',
+        "-p:Version=$($plan.Version)",
+        "-p:FileVersion=$($plan.Version).0",
         '-p:PublishSingleFile=true',
         '-p:SelfContained=true',
         '-p:PublishTrimmed=false',
@@ -188,7 +197,9 @@ try {
     [IO.File]::Move($candidate, $executable, $true)
     Write-Host "已生成单文件程序 $executable"
     Write-Host "SHA256 $hash"
+    Publish-GitHubRelease -Plan $plan -Executable $executable -Hash $hash
 } finally {
+    if ($releaseLock) { $releaseLock.Dispose() }
     Pop-Location
     if (Test-Path -LiteralPath $stage) {
         $temporaryDirectory = Assert-PathUnder -Path $stage -Parent $publishRoot

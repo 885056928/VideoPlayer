@@ -176,18 +176,20 @@ pwsh -NoProfile -File scripts/acceptance/Invoke-Acceptance.ps1
 
 ## 发布
 
-双击 `artifacts/publish/Publish.cmd`，发布成功后在同一目录生成 **`VideoPlayer.exe`**。只需复制这个文件到 Windows x64 电脑，双击即可运行。程序内含 .NET 运行时、SQLite、LibVLC 插件和许可证，首次启动会自动解包到当前用户的临时目录。
+双击 `artifacts/publish/Publish.cmd` 会自动递增版本、生成 **`VideoPlayer.exe`**，并将它公开发布到 `origin` 对应的 GitHub 仓库。程序内含 .NET 运行时、SQLite、LibVLC 插件和许可证，下载后在 Windows x64 上双击即可运行。[下载最新正式版](https://github.com/885056928/VideoPlayer/releases/latest/download/VideoPlayer.exe)
 
-发布需要 PowerShell 7 和项目要求的 .NET SDK。也可以在项目根目录运行以下任一命令。
+发布需要 PowerShell 7、Git 和项目要求的 .NET SDK。先将准备发布的提交推送到 GitHub。脚本按顺序使用 `GH_TOKEN`、`GITHUB_TOKEN` 或 Git 凭据管理器中已有的 GitHub 登录凭据，账号或令牌需要目标仓库的内容读写权限。也可以运行以下任一命令，执行相同的公开发布流程。
 
 ```powershell
 pwsh -NoProfile -File artifacts/publish/Publish.ps1
 pwsh -NoProfile -File scripts/acceptance/Publish-Release.ps1
 ```
 
-两个入口都将运行程序写入 `artifacts/publish/VideoPlayer.exe`。脚本先在独立目录生成并检查单文件，成功后替换上次的 EXE，并在控制台显示 SHA256。若目标文件正被占用，请关闭该播放器后重新发布。
+脚本以最高的正式版为基准，逐次增加补丁号，例如 `v1.0.0` → `v1.0.1`。首次发布从 `v1.0.0` 开始，已占用的标签会自动跳过。版本号会写入 EXE 的产品版本和文件版本。标签指向当前 Git 提交，生成的程序包含工作区中尚未提交的源码修改。
 
-运行 `pwsh -NoProfile -File scripts/acceptance/Test-PublishAutomation.ps1` 可在隔离目录验证单文件发布参数、重复发布、校验值和失败时保留旧版本的行为。
+构建成功后，脚本将程序写入 `artifacts/publish/VideoPlayer.exe`，上传至草稿并核对文件名、大小和 SHA256。校验通过后公开为最新正式版，控制台显示发布页和直接下载链接。上传失败时，本地保留新生成的 EXE。若网络中断，重新运行前可先在 Releases 页面核对发布状态。
+
+运行 `pwsh -NoProfile -File scripts/acceptance/Test-PublishAutomation.ps1` 可在隔离目录模拟版本递增、打包、上传、校验及失败恢复。
 
 ## 常见问题
 
